@@ -252,19 +252,19 @@ export class Chief {
   }
 
   private async store(a: {
-    id: string; kind: "chat" | "incident" | "summary"; channel: "ui" | "telegram" | "system"; userId?: string; incidentId?: string;
+    id: string; kind: "chat" | "incident" | "summary"; channel: "ui" | "telegram" | "system"; userId?: string; incidentId?: string; trigger?: "user" | "auto" | "schedule";
     question?: string; text: string; refs: (Ref & { token: string })[]; proposals: ProposalResult[]; unsupported: boolean; ai: boolean;
     model?: string; cost: number; facts?: unknown;
   }) {
     await this.db.query(
-      `INSERT INTO advice(id, kind, channel, user_id, incident_id, question, text, evidence_refs, proposed_actions, unsupported, ai, model, cost_usd, facts)
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)`,
+      `INSERT INTO advice(id, kind, channel, user_id, incident_id, question, text, evidence_refs, proposed_actions, unsupported, ai, model, cost_usd, facts, trigger)
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)`,
       [a.id, a.kind, a.channel, a.userId ?? null, a.incidentId ?? null, a.question ?? null, a.text, JSON.stringify(a.refs), JSON.stringify(a.proposals),
-       a.unsupported, a.ai, a.model ?? null, a.cost, a.facts ? JSON.stringify(a.facts) : null],
+       a.unsupported, a.ai, a.model ?? null, a.cost, a.facts ? JSON.stringify(a.facts) : null, a.trigger ?? (a.kind === "summary" ? "schedule" : "user")],
     );
     await appendEvent(this.db, {
       actor: "chief", type: "chief.advice",
-      payload: { adviceId: a.id, kind: a.kind, channel: a.channel, ai: a.ai, proposals: a.proposals.map((p) => `${(p.raw as { type?: string }).type}:${p.decision}`), unsupported: a.unsupported },
+      payload: { adviceId: a.id, kind: a.kind, channel: a.channel, trigger: a.trigger ?? "user", incident: a.incidentId, ai: a.ai, proposals: a.proposals.map((p) => `${(p.raw as { type?: string }).type}:${p.decision}`), unsupported: a.unsupported },
     });
   }
 
@@ -291,8 +291,8 @@ export class Chief {
     }
   }
 
-  /** Разбор инцидента по запросу человека: досье + контекст, «умная» модель (Blueprint D: pro только для разбора). */
-  async analyzeIncident(incidentId: string, user: User, channel: "ui" | "telegram" = "ui"): Promise<Answer> {
+  /** Разбор инцидента по запросу человека: досье + контекст, «умная» модель (Blueprint D: pro только для разбора по запросу). */
+  async analyzeIncident(incidentId: string, user: User | null, channel: "ui" | "telegram" | "system" = "ui", auto = false): Promise<Answer> {
     const { rows } = await this.db.query(`SELECT * FROM incident WHERE id=$1`, [incidentId]);
     const inc = rows[0];
     if (!inc) throw new Error("not found");
@@ -310,11 +310,11 @@ export class Chief {
     await fleet(this.db, b, { events: 30 });
     const ctx = b.build();
     try {
-      const c = await this.ask("incident", "pro", ctx, [{ role: "user", content: `Разбери инцидент [${token}]: вероятная причина (гипотеза, с метками фактов) и что сделать. Если данных мало — так и скажи.` }]);
+      const c = await this.ask(auto ? "incident_triage" : "incident", auto ? "fast" : "pro", ctx, [{ role: "user", content: `Разбери инцидент [${token}]: вероятная причина (гипотеза, с метками фактов) и что сделать. Если данных мало — так и скажи.` }]);
       const parsed = this.parse(c.text, ctx);
       const id = randomUUID();
       const proposals = await this.propose(id, parsed.proposals, ctx);
-      await this.store({ id, kind: "incident", channel, userId: user.id, incidentId, text: parsed.text, refs: parsed.refs, proposals, unsupported: parsed.unsupported, ai: true, model: c.model, cost: c.costUsd });
+      await this.store({ id, kind: "incident", channel, userId: user?.id, incidentId, trigger: auto ? "auto" : "user", text: parsed.text, refs: parsed.refs, proposals, unsupported: parsed.unsupported, ai: true, model: c.model, cost: c.costUsd });
       return { adviceId: id, text: parsed.text, refs: parsed.refs, unsupported: parsed.unsupported, proposals, costUsd: c.costUsd, model: c.model };
     } catch (e) {
       if (!(e instanceof ChiefUnavailable)) throw e;
@@ -352,6 +352,43 @@ export class Chief {
     await this.store({ id, kind: "summary", channel: "system", text, refs, proposals: [], unsupported, ai, model, cost, facts });
     await appendEvent(this.db, { actor: "chief", type: "chief.summary", payload: { adviceId: id, period, ai } });
     return { adviceId: id, text, facts, ai };
+  }
+
+  /**
+   * Сам разбирает новые инциденты (Blueprint D, диаграмма: правило → инцидент → Шеф → ActionProposal → Gate;
+   * Requirements: «Шеф предлагает сам, а не только по запросу»). Дешёвой моделью, не чаще лимита в час,
+   * только с заданной важности. Источник — журнал событий: новые incident.opened после курсора.
+   */
+  async triageNew(): Promise<number> {
+    const s = await getSetting(this.db, "chief");
+    const cur = (await this.db.query(`SELECT value FROM setting WHERE key='chief.triage.cursor'`)).rows[0]?.value;
+    const maxId = Number((await this.db.query(`SELECT coalesce(max(id),0)::bigint AS id FROM event`)).rows[0].id);
+    if (cur === undefined) {
+      await this.db.query(`INSERT INTO setting(key, value) VALUES ('chief.triage.cursor', $1) ON CONFLICT (key) DO NOTHING`, [JSON.stringify(maxId)]);
+      return 0;
+    }
+    const { rows } = await this.db.query(
+      `SELECT id, payload FROM event WHERE id > $1 AND type='incident.opened' ORDER BY id LIMIT 20`, [Number(cur)],
+    );
+    const rank = { low: 0, medium: 1, high: 2 } as const;
+    let done = 0;
+    let cursor = Number(cur);
+    for (const e of rows) {
+      cursor = Number(e.id);
+      const p = e.payload as { id: string; severity: keyof typeof rank };
+      if (!s.autoTriage || rank[p.severity] < rank[s.triageMinSeverity]) continue;
+      const recent = await this.db.query(`SELECT count(*)::int n FROM advice WHERE trigger='auto' AND ts > now() - interval '1 hour'`);
+      if (recent.rows[0].n >= s.triageMaxPerHour) {
+        await appendEvent(this.db, { actor: "chief", type: "chief.triage_skipped", payload: { incident: p.id, why: "лимит разборов в час" } });
+        continue;
+      }
+      const a = await this.analyzeIncident(p.id, null, "system", true);
+      if (a.unavailable) await appendEvent(this.db, { actor: "chief", type: "chief.triage_skipped", payload: { incident: p.id, why: a.unavailable } });
+      else done++;
+    }
+    const next = rows.length ? cursor : maxId;
+    await this.db.query(`UPDATE setting SET value=$1, updated_at=now() WHERE key='chief.triage.cursor'`, [JSON.stringify(Math.max(next, Number(cur)))]);
+    return done;
   }
 
   /** Раз в минуту: утренняя сводка в заданное время и недельный отчёт в заданный день (по часам хоста). */

@@ -32,6 +32,12 @@ export const ChiefSettings = z.object({
   weeklyReport: z.boolean(),
   /** Номер дня недели для недельного отчёта: 1 = понедельник. */
   weeklyDay: z.number().int().min(1).max(7),
+  /** Шеф сам разбирает новые инциденты (Blueprint D: правило → инцидент → Шеф → предложение → Gate). */
+  autoTriage: z.boolean().default(true),
+  /** Минимальная важность инцидента для автоматического разбора. */
+  triageMinSeverity: z.enum(["low", "medium", "high"]).default("medium"),
+  /** Не больше стольких автоматических разборов в час — защита бюджета. */
+  triageMaxPerHour: z.number().int().min(0).max(60).default(6),
 });
 export type ChiefSettings = z.infer<typeof ChiefSettings>;
 
@@ -53,7 +59,7 @@ export const DEFAULTS = {
     maxOutputTokens: 1_500,
     timeoutMs: 60_000,
   } satisfies LlmSettings,
-  chief: { summaryTime: "09:00", weeklyReport: true, weeklyDay: 1 } satisfies ChiefSettings,
+  chief: { summaryTime: "09:00", weeklyReport: true, weeklyDay: 1, autoTriage: true, triageMinSeverity: "medium", triageMaxPerHour: 6 } satisfies ChiefSettings,
 };
 
 type Key = keyof typeof DEFAULTS;

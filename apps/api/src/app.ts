@@ -22,6 +22,7 @@ import { Chief } from "./chief.js";
 import { ModelRouter, readSystemSecret } from "./llm.js";
 import { getSetting, putSetting } from "./settings.js";
 import { TelegramService } from "./telegram.js";
+import { flowStats, pulse, search, traces } from "./flow.js";
 import type { Switch } from "./emergency.js";
 import { AgentHub, ScreenHub, type ResultEvent } from "./hub.js";
 import { checkTotp, createUser, login, logout, revokeAllSessions, userFromToken, type User } from "./auth.js";
@@ -604,6 +605,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!id) return reply.code(400).send({ error: "bad id" });
     await db.query(`DELETE FROM chief_note WHERE id=$1`, [id]);
     return { ok: true };
+  });
+
+  // ---- оболочка интерфейса (M7): пульс, поиск, трассы и схема решений ----
+  app.get("/v1/pulse", { preHandler: requireUser }, async () => pulse(db, router));
+  app.get("/v1/search", { preHandler: requireUser }, async (req, reply) => {
+    const q = String((req.query as { q?: string }).q ?? "").trim();
+    if (q.length < 2 || q.length > 64) return reply.code(400).send({ error: "query 2..64 chars" });
+    return search(db, q);
+  });
+  app.get("/v1/flow/traces", { preHandler: requireUser }, async (req) => {
+    const qs = req.query as { limit?: string; type?: string };
+    const type = qs.type === "chief" || qs.type === "runbook" ? qs.type : undefined;
+    return { traces: await traces(db, { limit: Number(qs.limit) || 40, type }) };
+  });
+  app.get("/v1/flow/stats", { preHandler: requireUser }, async (req) => {
+    const hours = Math.min(720, Math.max(1, Number((req.query as { hours?: string }).hours) || 24));
+    return flowStats(db, hours);
   });
 
   // ---- настройки (Owner) ----

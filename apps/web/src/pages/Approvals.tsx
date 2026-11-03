@@ -1,7 +1,15 @@
 import { useEffect, useState } from "react";
-import { ACTION_LABEL, ago, api, type ActionRow, type Apk, type Device, type Me } from "../api";
+import { api, type ActionRow, type Apk, type Device, type Me } from "../api";
+import { useL } from "../i18n";
+import type { Dict } from "../i18n/ru";
+import { usePulse } from "../pulse";
+import { Card, Empty, PageHead, useAgo } from "../ui/kit";
 
 export function ApprovalsPage({ me }: { me: Me }) {
+  const L = useL();
+  const A = L.approvals;
+  const ago = useAgo();
+  const { refresh } = usePulse();
   const [rows, setRows] = useState<ActionRow[] | null>(null);
   const [devices, setDevices] = useState<Map<string, Device>>(new Map());
   const [apks, setApks] = useState<Map<string, Apk>>(new Map());
@@ -22,34 +30,35 @@ export function ApprovalsPage({ me }: { me: Me }) {
   const decide = async (a: ActionRow, decision: "approve" | "reject") => {
     try {
       await api(`/v1/actions/${a.id}/${decision}`, { body: totp[a.id] ? { totp: totp[a.id] } : {} });
-      setMsg(decision === "approve" ? "Подтверждено — отправлено на телефон" : "Отклонено");
+      setMsg(decision === "approve" ? A.approved : A.rejected);
       await load();
+      refresh();
     } catch (e) {
-      setMsg((e as Error).message === "totp required" ? "Нужен свежий код TOTP" : (e as Error).message);
+      setMsg((e as Error).message === "totp required" ? A.totpRequired : (e as Error).message);
     }
   };
-  if (!rows) return <p className="muted">Загружаю…</p>;
+  if (!rows) return <p className="muted">{L.common.loading}</p>;
   return (
     <>
-      <header className="page-head"><h1>Подтверждения</h1></header>
-      {msg && <p className="small">{msg}</p>}
-      {rows.length === 0 ? <section className="card empty"><p className="muted">Нечего подтверждать.</p></section> : rows.map((a) => {
+      <PageHead title={A.title} icon="approvals" />
+      {msg && <p className="small" role="status">{msg}</p>}
+      {rows.length === 0 ? <Card><Empty icon="approvals" title={A.empty} /></Card> : rows.map((a) => {
         const apk = a.params?.apkSha256 ? apks.get(a.params.apkSha256) : undefined;
         const canApprove = me.role === "owner" || !a.requires_totp;
+        const who = L.actors[a.actor.split(":")[0] as keyof Dict["actors"]] ?? a.actor;
         return (
-          <section key={a.id} className="card approval">
-            <h2>{ACTION_LABEL[a.type] ?? a.type}</h2>
-            <p>Устройства: {a.device_ids.map((id) => devices.get(id)?.name ?? id).join(", ")}</p>
-            {apk && <p>APK: <strong>{apk.package}</strong> {apk.version_name} (code {apk.version_code}) · подпись {apk.signature} · <span className="mono small">{apk.sha256}</span></p>}
-            {a.params?.packageName && <p>Пакет: <span className="mono">{a.params.packageName}</span></p>}
-            <p className="muted small">Запросил {a.actor} · {ago(a.created_at)} · {a.reason}</p>
+          <Card key={a.id} title={L.actions[a.type as keyof Dict["actions"]] ?? a.type} className="approval">
+            <p>{A.devices(a.device_ids.map((id) => devices.get(id)?.name ?? id).join(", "))}</p>
+            {apk && <p>{A.apk}: <strong>{apk.package}</strong> {apk.version_name} (code {apk.version_code}) · {A.signature} {apk.signature} · <span className="mono small">{apk.sha256}</span></p>}
+            {a.params?.packageName && <p>{A.pkg}: <span className="mono">{a.params.packageName}</span></p>}
+            <p className="muted small">{A.requested(who, ago(a.created_at), a.reason)}</p>
             <div className="row">
-              {a.requires_totp && <input inputMode="numeric" maxLength={6} placeholder="код TOTP" value={totp[a.id] ?? ""} onChange={(e) => setTotp({ ...totp, [a.id]: e.target.value.replace(/\D/g, "") })} />}
-              <button className="primary" disabled={!canApprove} onClick={() => decide(a, "approve")}>Подтвердить</button>
-              <button onClick={() => decide(a, "reject")}>Отклонить</button>
-              {!canApprove && <span className="muted small">подтверждает только Owner с кодом TOTP</span>}
+              {a.requires_totp && <input inputMode="numeric" maxLength={6} placeholder={A.totpPh} aria-label={A.totpAria} value={totp[a.id] ?? ""} onChange={(e) => setTotp({ ...totp, [a.id]: e.target.value.replace(/\D/g, "") })} />}
+              <button className="primary" disabled={!canApprove} onClick={() => decide(a, "approve")}>{A.approve}</button>
+              <button onClick={() => decide(a, "reject")}>{A.reject}</button>
+              {!canApprove && <span className="muted small">{A.ownerOnly}</span>}
             </div>
-          </section>
+          </Card>
         );
       })}
     </>

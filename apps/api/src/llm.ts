@@ -39,6 +39,9 @@ export async function readSystemSecret(db: pg.Pool, vault: Vault, ownerId: strin
 }
 
 export class ModelRouter {
+  /** Сколько запросов к модели идёт прямо сейчас — источник состояния «думает» у сферы (только реальные вызовы). */
+  inFlight = 0;
+
   constructor(private readonly db: pg.Pool, private readonly vault: Vault | undefined, private readonly http: Fetch = fetch) {}
 
   async status(): Promise<{ available: boolean; reason?: string; spentUsd: number; budgetUsd: number }> {
@@ -54,6 +57,15 @@ export class ModelRouter {
   }
 
   async complete(task: string, tier: Tier, messages: Message[]): Promise<Completion> {
+    this.inFlight++;
+    try {
+      return await this.run(task, tier, messages);
+    } finally {
+      this.inFlight--;
+    }
+  }
+
+  private async run(task: string, tier: Tier, messages: Message[]): Promise<Completion> {
     const cfg = await getSetting(this.db, "llm");
     const sw = await activeSwitches(this.db);
     if (sw.has("all") || sw.has("ai")) throw new ChiefUnavailable("stopped", "аварийная остановка: AI");

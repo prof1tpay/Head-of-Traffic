@@ -69,7 +69,7 @@ run("node", [`${R}/apps/api/dist/main.js`], { LOG_LEVEL: "warn", DATA_DIR: `${S}
 await sleep(2500);
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const u = await createUser(db, process.env.MASTER_KEY, { username: "owner", password: "correct horse battery", role: "owner" });
-run("node", [`${R}/apps/agent/dist/main.js`], { ADB_PATH: `${R}/apps/agent/test/fake-adb.sh`, FAKE_ADB_DEVICES: DEV, FAKE_ADB_STATE: `${S}/adb`, HOST_ID: "mac-e2e" });
+run("node", [`${R}/apps/agent/dist/main.js`], { API_PORT: "7300", ADB_PATH: `${R}/apps/agent/test/fake-adb.sh`, FAKE_ADB_DEVICES: DEV, FAKE_ADB_STATE: `${S}/adb`, HOST_ID: "mac-e2e" });
 run("pnpm", ["--filter", "@pfo/web", "start"]);
 await sleep(4000);
 
@@ -81,6 +81,8 @@ await page.getByLabel("Логин").fill("owner");
 await page.getByLabel("Пароль").fill("correct horse battery");
 await page.getByLabel("Код из Google Authenticator").fill(authenticator.generate(u.secret));
 await page.getByRole("button", { name: "Войти" }).click();
+await page.getByRole("heading", { name: "Обзор" }).waitFor({ timeout: 20000 }); // M7: после входа — «Обзор»
+await page.goto("http://127.0.0.1:7301/#/devices");
 await page.getByText("Новые телефоны").waitFor({ timeout: 20000 });
 await page.getByLabel("Имя").fill("Эмулятор 1");
 await page.getByPlaceholder("новая группа").fill("Стол");

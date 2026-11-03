@@ -15,10 +15,11 @@
     "start": "pnpm build && pnpm migrate && pnpm -r --parallel start"
   },
   "devDependencies": {
-    "typescript": "5.6.3",
-    "vitest": "2.1.8",
+    "@types/node": "22.10.2",
+    "axe-core": "4.10.2",
     "tsx": "4.19.2",
-    "@types/node": "22.10.2"
+    "typescript": "5.6.3",
+    "vitest": "2.1.8"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

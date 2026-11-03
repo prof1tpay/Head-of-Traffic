@@ -20,10 +20,16 @@ describe("screen client helpers", () => {
 });
 
 import { gateReason } from "../src/pages/Chief";
-describe("gate reasons in Russian", () => {
-  it("translates common refusals", () => {
-    expect(gateReason("chief is not allowed to perform factory_reset")).toBe("Шеф не может выполнять factory_reset — запрещено политикой");
-    expect(gateReason("rate limit: reboot ≤ 2/h on abc")).toBe("лимит: reboot не чаще 2 раз в час");
-    expect(gateReason("invalid action")).toBe("такого действия нет в белом списке");
+import { en } from "../src/i18n/en";
+import { ru } from "../src/i18n/ru";
+describe("gate reasons in the interface language", () => {
+  it("translates common refusals (RU)", () => {
+    expect(gateReason(ru, "chief is not allowed to perform factory_reset")).toBe("Шеф не может выполнять factory_reset — запрещено политикой");
+    expect(gateReason(ru, "rate limit: reboot ≤ 2/h on abc")).toBe("лимит: reboot не чаще 2 раз в час");
+    expect(gateReason(ru, "invalid action")).toBe("такого действия нет в белом списке");
+  });
+  it("translates common refusals (EN) and keeps unknown text as is", () => {
+    expect(gateReason(en, "chief is not allowed to perform factory_reset")).toBe("Chief may not perform factory_reset — forbidden by policy");
+    expect(gateReason(en, "something new")).toBe("something new");
   });
 });

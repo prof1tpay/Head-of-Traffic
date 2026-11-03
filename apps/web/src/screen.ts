@@ -75,8 +75,8 @@ export class ScreenClient {
     ws.binaryType = "arraybuffer";
     this.ws = ws;
     ws.onmessage = (e) => (typeof e.data === "string" ? this.onText(e.data) : this.onPacket(new Uint8Array(e.data)));
-    ws.onclose = () => this.h.onState("stopped", "соединение закрыто");
-    ws.onerror = () => this.h.onState("error", "нет связи с API");
+    ws.onclose = () => this.h.onState("stopped", "closed");
+    ws.onerror = () => this.h.onState("error", "apiDown");
     this.bindPointer();
   }
 
@@ -154,7 +154,7 @@ export class ScreenClient {
       error: (e) => {
         const now = performance.now();
         this.errors = [...this.errors.filter((t) => now - t < 10_000), now];
-        if (this.errors.length > 3) { this.h.onState("error", `декодер: ${e.message}`); return; }
+        if (this.errors.length > 3) { this.h.onState("error", `decoder:${e.message}`); return; }
         this.configure(codec);
       },
     });

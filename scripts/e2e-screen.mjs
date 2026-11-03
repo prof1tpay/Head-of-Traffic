@@ -42,7 +42,7 @@ run("api", "node", [`${R}/apps/api/dist/main.js`], { LOG_LEVEL: "warn", DATA_DIR
 await sleep(2500);
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });
 const u = await createUser(db, process.env.MASTER_KEY, { username: "owner", password: "correct horse battery", role: "owner" });
-run("agent", "node", [`${R}/apps/agent/dist/main.js`], {
+run("agent", "node", [`${R}/apps/agent/dist/main.js`], { API_PORT: "7300",
   ADB_PATH: `${R}/apps/agent/test/fake-adb.sh`, FAKE_ADB_DEVICES: DEV, FAKE_ADB_STATE: `${S}/adbstate`, HOST_ID: "mac-e2e",
   SCRCPY_SERVER_PATH: process.env.SCRCPY_SERVER_PATH, FAKE_SCRCPY_H264: `${S}/test.h264`, FAKE_SCRCPY_CONTROL_LOG: CTRL, FAKE_ADB_WM_SIZE: "1080x1920",
 });
@@ -57,6 +57,8 @@ await page.getByLabel("Логин").fill("owner");
 await page.getByLabel("Пароль").fill("correct horse battery");
 await page.getByLabel("Код из Google Authenticator").fill(authenticator.generate(u.secret));
 await page.getByRole("button", { name: "Войти" }).click();
+await page.getByRole("heading", { name: "Обзор" }).waitFor({ timeout: 20000 }); // M7: после входа — «Обзор»
+await page.goto("http://127.0.0.1:7301/#/devices");
 await page.getByText("Новые телефоны").waitFor({ timeout: 20000 });
 log("UI: телефон появился как «ожидает добавления»");
 await page.getByLabel("Имя").fill("Эмулятор 1");
