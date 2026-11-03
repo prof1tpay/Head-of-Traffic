@@ -105,6 +105,24 @@ export class Backups {
   constructor(private d: BackupDeps) {}
 
   get dailyDir() { return path.join(this.d.dir, "daily"); }
+
+  /**
+   * pg_dump должен быть той же основной версии, что и сервер: более новый пишет в дамп настройки, которых старый сервер
+   * не знает (например, transaction_timeout в 17+), и восстановление в ту же базу падает. Несовпадение — понятная ошибка с подсказкой.
+   */
+  private async checkVersions() {
+    const server = Math.floor(Number((await this.d.db.query(`SHOW server_version_num`)).rows[0].server_version_num) / 10000);
+    const out = await new Promise<string>((resolve) => {
+      const p = spawn(this.bin("pg_dump"), ["--version"], { env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "ignore"] });
+      let o = "";
+      p.stdout.on("data", (c) => { o += c; });
+      p.on("error", () => resolve(""));
+      p.on("close", () => resolve(o));
+    });
+    const dump = Number(/(\d+)(?:\.\d+)?/.exec(out.replace(/^[^\d]*/, ""))?.[1] ?? NaN);
+    if (!out) throw new Error(`pg_dump не найден${this.d.pgBin ? ` в ${this.d.pgBin}` : " в PATH"}: укажите PG_BIN (папка bin postgresql@${server})`);
+    if (dump !== server) throw new Error(`pg_dump ${dump} не совпадает с сервером PostgreSQL ${server}: укажите PG_BIN на postgresql@${server}/bin`);
+  }
   private bin(name: string) { return this.d.pgBin ? path.join(this.d.pgBin, name) : name; }
 
   private async begin(kind: Kind, trigger: Trigger) {
@@ -166,8 +184,10 @@ export class Backups {
     await mkdir(this.dailyDir, { recursive: true, mode: 0o700 });
     const file = `pfo-${stamp()}.dump`;
     const tmp = path.join(this.dailyDir, `.${file}.tmp`);
-    const c = await this.d.db.connect();
+    let c: pg.PoolClient | null = null;
     try {
+      await this.checkVersions();
+      c = await this.d.db.connect();
       // Снимок: pg_dump видит ровно то же, что мы посчитали, — манифест и дамп согласованы.
       await c.query(`BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY`);
       const snap = (await c.query(`SELECT pg_export_snapshot() AS s`)).rows[0].s as string;
@@ -187,11 +207,11 @@ export class Backups {
       this.d.log.info({ file, size, ms: Date.now() - t0 }, "backup created");
       return { ok: true as const, manifest: m };
     } catch (e) {
-      await c.query(`ROLLBACK`).catch(() => {});
+      await c?.query(`ROLLBACK`).catch(() => {});
       await rm(tmp, { force: true });
       return this.failed(id, "daily", "backup:daily", "Ежедневный бэкап не создан", "medium", e);
     } finally {
-      c.release();
+      c?.release();
     }
   }
 

@@ -73,7 +73,7 @@ describe.skipIf(!url)("global review regressions", { timeout: 30_000 }, () => {
     const daily = path.join(root, "bk", "daily");
     mkdirSync(daily, { recursive: true });
     writeFileSync(path.join(daily, "pfo-20000101-000000.dump.json"), JSON.stringify({ file: "../../victim.txt", createdAt: "2000-01-01T00:00:00Z", size: 1, sha256: "x", counts: {}, migration: null }));
-    const b = new Backups({ db, databaseUrl: url!, dir: path.join(root, "bk"), log: { info() {}, error() {} } });
+    const b = new Backups({ db, databaseUrl: url!, dir: path.join(root, "bk"), pgBin: process.env.PG_BIN, log: { info() {}, error() {} } });
     expect(await b.manifests(daily, ".dump")).toEqual([]);
     await db.query(`INSERT INTO setting(key, value) VALUES ('backup', $1) ON CONFLICT (key) DO UPDATE SET value=EXCLUDED.value`, [JSON.stringify({ keepDaily: 1 })]);
     await b.daily("manual");

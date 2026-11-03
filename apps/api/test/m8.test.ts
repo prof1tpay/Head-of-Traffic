@@ -16,7 +16,7 @@ import { Vault } from "../src/vault.js";
 
 const url = process.env.TEST_DATABASE_URL;
 const masterKey = randomBytes(32).toString("base64");
-const hasPgDump = (() => { try { execFileSync("pg_dump", ["--version"]); return true; } catch { return false; } })();
+const hasPgDump = (() => { try { execFileSync(process.env.PG_BIN ? path.join(process.env.PG_BIN, "pg_dump") : "pg_dump", ["--version"]); return true; } catch { return false; } })();
 const hasAgeCli = (() => { try { execFileSync("age", ["--version"]); return true; } catch { return false; } })();
 const silent = { info() {}, error() {} };
 
@@ -50,7 +50,7 @@ describe.skipIf(!url || !hasPgDump)("M8: backups — daily dump, encrypted exter
     for (let i = 0; i < 25; i++) await db.query(`INSERT INTO event(actor, type, payload) VALUES ('system','test.fill',$1)`, [JSON.stringify({ i, text: "Привет" })]);
     dir = mkdtempSync(path.join(os.tmpdir(), "pfo-bk-"));
     ext = mkdtempSync(path.join(os.tmpdir(), "pfo-ext-"));
-    b = new Backups({ db, databaseUrl: url!, dir, log: silent });
+    b = new Backups({ db, databaseUrl: url!, dir, pgBin: process.env.PG_BIN, log: silent });
     app = buildApp({ db, agentToken: "h".repeat(40), masterKey, gatePrivateKey: generateGateKeys().privateKey, vault: await Vault.create(await Vault.generateKey()), backups: b });
     const r = await app.inject({ method: "POST", url: "/v1/auth/login", payload: { username: "owner", password: "correct horse battery", totp: codeAt(o.secret, -1) } });
     own = { pfo_session: r.cookies.find((c) => c.name === "pfo_session")!.value };
@@ -180,6 +180,16 @@ describe.skipIf(!url || !hasPgDump)("M8: backups — daily dump, encrypted exter
     await new Promise((res) => setTimeout(res, 1100));
     expect(await b.daily("manual")).toMatchObject({ ok: true });
     expect((await incidents()).find((i) => i.dedup_key === "backup:daily")!.status).toBe("resolved");
+  });
+
+  it("pg_dump of another major version than the server is refused with a clear hint (a 17+ dump would not restore into 16)", async () => {
+    const fake = mkdtempSync(path.join(os.tmpdir(), "pfo-pgbin-"));
+    writeFileSync(path.join(fake, "pg_dump"), "#!/bin/sh\necho 'pg_dump (PostgreSQL) 99.1'\n", { mode: 0o755 });
+    const r = await new Backups({ db, databaseUrl: url!, dir, pgBin: fake, log: silent }).daily("manual");
+    expect(r).toMatchObject({ ok: false });
+    expect((r as { error: string }).error).toMatch(/pg_dump 99 не совпадает с сервером PostgreSQL \d+: укажите PG_BIN/);
+    await new Promise((res) => setTimeout(res, 1100));
+    expect(await b.daily("manual")).toMatchObject({ ok: true });
   });
 
   it("status for the UI and doctor; Operator has no access", async () => {
