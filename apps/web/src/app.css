@@ -107,3 +107,18 @@ legend { font-size: 13px; color: var(--muted); }
   .dossier-grid { grid-template-columns: 1fr; }
   .em-panel { position: static; width: auto; }
 }
+
+/* M5: аккаунты, SIM, хранилище */
+.filters { margin-bottom: 12px; }
+.filters input, .filters select { flex: 0 1 auto; }
+.account-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px 12px; align-items: end; margin-bottom: 12px; }
+.account-form .wide { grid-column: 1 / -1; }
+.account-form textarea { font: inherit; color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; resize: vertical; }
+td.expanded { background: color-mix(in srgb, var(--primary) 5%, var(--surface)); padding: 16px; }
+.secrets { border-top: 1px solid var(--line); padding-top: 8px; margin: 8px 0 12px; }
+.secret-list { list-style: none; padding: 0; margin: 0 0 10px; display: grid; gap: 10px; }
+.secret { display: grid; gap: 6px; }
+.secret-head { display: flex; gap: 8px; flex-wrap: wrap; align-items: baseline; }
+.secret-value { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.secret-value code { background: var(--bg); border: 1px solid var(--warn); border-radius: 6px; padding: 4px 8px; user-select: all; word-break: break-all; }
+.account-form input, .account-form select, .account-form textarea { width: 100%; min-width: 0; }

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { ACTION_LABEL, ago, api, type ActionRow, type Apk, type Device, type IncidentRow, type Me } from "../api";
+import { ACCOUNT_STATUS_LABEL, ACCOUNT_STATUS_TONE, ACTION_LABEL, ago, api, PLATFORM_LABEL, type Account, type ActionRow, type Apk, type Device, type IncidentRow, type Me, type Sim } from "../api";
 import { IncidentList } from "./Incidents";
 import { ScreenClient, type ScreenState } from "../screen";
 import { StateBadge, val } from "./Devices";
@@ -163,6 +163,28 @@ function WatchedApps({ device, onSaved }: { device: Device; onSaved: () => void 
   );
 }
 
+/** Аккаунты и SIM этого телефона (учёт; пароли — в разделе «Аккаунты» по коду TOTP). */
+function DeviceAccounts({ id }: { id: string }) {
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [sims, setSims] = useState<Sim[]>([]);
+  useEffect(() => {
+    void Promise.all([api<{ accounts: Account[] }>(`/v1/accounts?device=${id}`), api<{ sims: Sim[] }>(`/v1/sims?device=${id}`)])
+      .then(([a, s]) => { setAccounts(a.accounts); setSims(s.sims); }).catch(() => {});
+  }, [id]);
+  return (
+    <section className="card">
+      <h2>Аккаунты и SIM</h2>
+      {sims.length > 0 && <p className="small">SIM: {sims.map((s) => `${s.msisdn ?? s.iccid ?? "?"}${s.slot ? ` (слот ${s.slot})` : ""}`).join(", ")}</p>}
+      {accounts.length === 0 ? <p className="muted small">Аккаунтов на этом телефоне нет.</p> : (
+        <ul className="history">
+          {accounts.map((a) => <li key={a.id}>{PLATFORM_LABEL[a.platform]} · <strong>{a.handle}</strong> <span className={`state ${ACCOUNT_STATUS_TONE[a.status]}`}>{ACCOUNT_STATUS_LABEL[a.status]}</span></li>)}
+        </ul>
+      )}
+      <p className="small"><a href={`#/accounts?device=${id}`}>Открыть в разделе «Аккаунты» →</a></p>
+    </section>
+  );
+}
+
 function DeviceIncidents({ id }: { id: string }) {
   const [rows, setRows] = useState<IncidentRow[]>([]);
   useEffect(() => {
@@ -215,6 +237,7 @@ export function DevicePage({ id, me }: { id: string; me: Me }) {
             </dl>
           </section>
           <WatchedApps device={d} onSaved={load} />
+          <DeviceAccounts id={d.id} />
           <Actions device={d} me={me} />
         </div>
       </div>

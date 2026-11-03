@@ -79,3 +79,19 @@ export const ago = (iso: string | null) => {
   if (s < 3600) return `${Math.round(s / 60)} мин назад`;
   return `${Math.round(s / 3600)} ч назад`;
 };
+
+export interface SecretMeta { id: string; kind: string; label: string; updatedAt: string; lastRevealedAt: string | null; revealCount: number }
+export interface Account {
+  id: string; platform: string; handle: string; display_name: string; device_id: string | null; device_name: string | null;
+  sim_id: string | null; sim_msisdn: string | null; status: string; notes: string; created_at: string; updated_at: string; secrets: SecretMeta[];
+}
+export interface Sim {
+  id: string; msisdn: string | null; iccid: string | null; operator: string; device_id: string | null; device_name: string | null;
+  slot: 1 | 2 | null; status: string; notes: string; accounts: number; secrets: SecretMeta[];
+}
+
+export const PLATFORM_LABEL: Record<string, string> = { tiktok: "TikTok", instagram: "Instagram", youtube: "YouTube", facebook: "Facebook", google: "Google", telegram: "Telegram", other: "Другое" };
+export const ACCOUNT_STATUS_LABEL: Record<string, string> = { active: "активен", paused: "на паузе", restricted: "ограничен платформой", banned: "заблокирован", retired: "выведен" };
+export const ACCOUNT_STATUS_TONE: Record<string, string> = { active: "ok", paused: "muted", restricted: "warn", banned: "error", retired: "muted" };
+export const SIM_STATUS_LABEL: Record<string, string> = { active: "активна", inactive: "не активна", blocked: "заблокирована", retired: "выведена" };
+export const SECRET_KIND_LABEL: Record<string, string> = { password: "Пароль", totp_seed: "Ключ 2FA", backup_codes: "Резервные коды", pin: "PIN", puk: "PUK", api_key: "Ключ API", other: "Другое" };

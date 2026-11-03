@@ -7,6 +7,8 @@ import { DevicePage } from "./pages/Device";
 import { DevicesPage } from "./pages/Devices";
 import { EventsPage } from "./pages/Events";
 import { IncidentPage, IncidentsPage } from "./pages/Incidents";
+import { AccountsPage } from "./pages/Accounts";
+import { SimsPage } from "./pages/Sims";
 import { EmergencyBanner, EmergencyButton, useSwitches } from "./Emergency";
 import "./tokens.css";
 import "./app.css";
@@ -60,6 +62,8 @@ function Login({ onDone }: { onDone: (u: Me) => void }) {
 const NAV = [
   ["devices", "Устройства"],
   ["incidents", "Инциденты"],
+  ["accounts", "Аккаунты"],
+  ["sims", "SIM"],
   ["approvals", "Подтверждения"],
   ["apks", "APK"],
   ["events", "Журнал"],
@@ -79,9 +83,12 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, []);
+  const head = (route[0] ?? "").split("?")[0]!;
   const page = route[0] === "devices" && route[1] ? <DevicePage id={route[1]} me={me} />
     : route[0] === "incidents" && route[1] ? <IncidentPage id={route[1]} />
     : route[0] === "incidents" ? <IncidentsPage />
+    : head === "accounts" ? <AccountsPage me={me} />
+    : route[0] === "sims" ? <SimsPage me={me} />
     : route[0] === "approvals" ? <ApprovalsPage me={me} />
     : route[0] === "apks" ? <ApksPage />
     : route[0] === "events" ? <EventsPage />
@@ -91,7 +98,7 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
       <nav className="side" aria-label="Разделы">
         <div className="brand">Phone Farm OS</div>
         {NAV.map(([key, label]) => (
-          <a key={key} href={`#/${key}`} className={route[0] === key ? "active" : ""}>
+          <a key={key} href={`#/${key}`} className={head === key ? "active" : ""}>
             {label}
             {key === "approvals" && pending > 0 && <span className="badge">{pending}</span>}
             {key === "incidents" && incidents > 0 && <span className="badge error">{incidents}</span>}

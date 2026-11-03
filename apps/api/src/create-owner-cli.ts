@@ -6,7 +6,7 @@
 import pg from "pg";
 import { createInterface } from "node:readline";
 import { createUser } from "./auth.js";
-import { loadConfig } from "./config.js";
+import { loadConfig, loadKeys } from "./config.js";
 
 async function askHidden(q: string): Promise<string> {
   const rl = createInterface({ input: process.stdin, output: process.stdout, terminal: true });
@@ -22,12 +22,13 @@ async function askHidden(q: string): Promise<string> {
 const username = process.argv[2];
 if (!username) { console.error("usage: create-owner <username>"); process.exit(2); }
 const cfg = loadConfig();
+const { masterKey } = await loadKeys(cfg);
 const db = new pg.Pool({ connectionString: cfg.DATABASE_URL });
 const p1 = await askHidden("Пароль (≥ 12 символов): ");
 const p2 = await askHidden("Ещё раз: ");
 if (p1 !== p2) { console.error("Пароли не совпадают"); process.exit(1); }
 try {
-  const u = await createUser(db, cfg.MASTER_KEY, { username, password: p1, role: "owner" });
+  const u = await createUser(db, masterKey, { username, password: p1, role: "owner" });
   console.log("\nВладелец создан. Добавьте в Google Authenticator эту ссылку (или отсканируйте QR):\n");
   console.log(u.otpauth);
   console.log("\nСекрет вручную:", u.secret, "\nСохраните его в надёжном месте — без кода войти нельзя.");

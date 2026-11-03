@@ -13,6 +13,11 @@ import { ActionTiming, DEVICE_STATES, DeviceNameSchema, FromViewer, GroupNameSch
 import { listSwitches, setSwitch, SWITCHES } from "./emergency.js";
 import { attachFile, getIncident, INCIDENT_FILE, listIncidents, resolveById } from "./incidents.js";
 import { ApkError, inspectApkFile } from "./apk.js";
+import {
+  AccountInput, AccountPatch, ACCOUNT_STATUSES, createAccount, createSim, deleteAccount, deleteSecret, deleteSim, getAccount,
+  listAccounts, listSims, listSystemSecrets, PLATFORMS, putSecret, revealSecret, SecretInput, SimInput, SimPatch, updateAccount, updateSim,
+} from "./accounts.js";
+import type { Vault } from "./vault.js";
 import { AgentHub, ScreenHub, type ResultEvent } from "./hub.js";
 import { checkTotp, createUser, login, logout, revokeAllSessions, userFromToken, type User } from "./auth.js";
 import { ACTOR_JOIN_SQL, ACTOR_NAME_SQL, appendEvent } from "./events.js";
@@ -72,6 +77,10 @@ export interface AppOptions {
   /** Origin, с которых браузер может открыть WebSocket экрана (защита от cross-site WebSocket hijacking). */
   allowedOrigins?: string[];
   maxStreamsPerHost?: number;
+  /** Хранилище секретов (M5). Без него маршруты секретов отвечают 503. */
+  vault?: Vault;
+  /** Куда писать лог (тесты проверяют, что секретов в нём нет). */
+  logStream?: NodeJS.WritableStream;
 }
 
 export const DEFAULT_ORIGINS = ["http://127.0.0.1:7301", "http://localhost:7301"];
@@ -88,7 +97,11 @@ function tokenOk(header: string | undefined, expected: string): boolean {
 export function buildApp(opts: AppOptions): FastifyInstance {
   const { db } = opts;
   const app = Fastify({
-    logger: { level: process.env.LOG_LEVEL ?? "info", redact: ["req.headers.authorization", "req.headers.cookie"] },
+    logger: {
+      level: process.env.LOG_LEVEL ?? "info",
+      redact: ["req.headers.authorization", "req.headers.cookie", "req.body.value", "req.body.password", "req.body.totp"],
+      ...(opts.logStream ? { stream: opts.logStream } : {}),
+    },
     bodyLimit: 1_000_000,
   });
   app.register(cookie);
@@ -414,6 +427,94 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (r.changed && b.data.active && (b.data.name === "all" || b.data.name === "streams")) screens.closeAll("аварийная остановка");
     if (r.changed && b.data.name === "all") agents.broadcast({ t: "halt", on: b.data.active });
     return { ok: true, switches: await listSwitches(db) };
+  });
+
+  // ---- аккаунты, SIM, хранилище (M5) ----
+  const AccountsQuery = z.object({ device: Uuid.optional(), platform: z.enum(PLATFORMS).optional(), status: z.enum(ACCOUNT_STATUSES).optional(), q: z.string().max(64).optional() });
+  const RevealBody = z.object({ totp: z.string().max(6).optional() });
+  const bad = (reply: FastifyReply, e: z.ZodError) => reply.code(400).send({ error: e.issues[0]?.message ?? "bad request" });
+  const sendR = (reply: FastifyReply, r: { ok: boolean; code?: number; reason?: string } & Record<string, unknown>) => {
+    if (!r.ok) return reply.code(r.code ?? 400).send({ error: r.reason });
+    const { ok: _ok, ...rest } = r;
+    return { ok: true, ...rest };
+  };
+
+  app.get("/v1/accounts/meta", { preHandler: requireUser }, async () => ({ platforms: PLATFORMS, statuses: ACCOUNT_STATUSES }));
+  app.get("/v1/accounts", { preHandler: requireUser }, async (req, reply) => {
+    const q = AccountsQuery.safeParse(req.query);
+    if (!q.success) return bad(reply, q.error);
+    return { accounts: await listAccounts(db, { deviceId: q.data.device, platform: q.data.platform, status: q.data.status, q: q.data.q }) };
+  });
+  app.get("/v1/accounts/:id", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const a = id ? await getAccount(db, id) : null;
+    return a ? { account: a } : reply.code(404).send({ error: "not found" });
+  });
+  app.post("/v1/accounts", { preHandler: requireUser }, async (req, reply) => {
+    const b = AccountInput.safeParse(req.body);
+    if (!b.success) return bad(reply, b.error);
+    return sendR(reply, await createAccount(db, b.data, req.user!));
+  });
+  app.post("/v1/accounts/:id", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const b = AccountPatch.safeParse(req.body);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    if (!b.success) return bad(reply, b.error);
+    return sendR(reply, await updateAccount(db, id, b.data, req.user!));
+  });
+  app.post("/v1/accounts/:id/delete", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    return sendR(reply, await deleteAccount(db, id, req.user!));
+  });
+
+  app.get("/v1/sims", { preHandler: requireUser }, async (req, reply) => {
+    const device = (req.query as { device?: string }).device;
+    if (device !== undefined && !Uuid.safeParse(device).success) return reply.code(400).send({ error: "bad device" });
+    return { sims: await listSims(db, { deviceId: device }) };
+  });
+  app.post("/v1/sims", { preHandler: requireUser }, async (req, reply) => {
+    const b = SimInput.safeParse(req.body);
+    if (!b.success) return bad(reply, b.error);
+    return sendR(reply, await createSim(db, b.data, req.user!));
+  });
+  app.post("/v1/sims/:id", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const b = SimPatch.safeParse(req.body);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    if (!b.success) return bad(reply, b.error);
+    return sendR(reply, await updateSim(db, id, b.data, req.user!));
+  });
+  app.post("/v1/sims/:id/delete", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    return sendR(reply, await deleteSim(db, id, req.user!));
+  });
+
+  const vault = opts.vault;
+  const noVault = (reply: FastifyReply) => reply.code(503).send({ error: "хранилище не настроено (нет VAULT_KEY)" });
+  app.post("/v1/secrets", { preHandler: requireUser }, async (req, reply) => {
+    if (!vault) return noVault(reply);
+    const b = SecretInput.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "bad request" }); // без текста ошибки: в нём могло бы быть значение
+    return sendR(reply, await putSecret(db, vault, b.data, req.user!));
+  });
+  app.get("/v1/secrets/system", { preHandler: requireOwner }, async () => ({ secrets: await listSystemSecrets(db) }));
+  app.post("/v1/secrets/:id/reveal", { preHandler: requireUser }, async (req, reply) => {
+    if (!vault) return noVault(reply);
+    const id = idParam(req);
+    const b = RevealBody.safeParse(req.body ?? {});
+    if (!id || !b.success) return reply.code(400).send({ error: "bad request" });
+    const u = req.user!;
+    const r = await revealSecret(db, vault, id, u, (code) => checkTotp(db, opts.masterKey, u.id, code), b.data.totp);
+    // Значение не должно оседать в кэшах браузера и прокси.
+    reply.header("cache-control", "no-store").header("pragma", "no-cache");
+    return sendR(reply, r);
+  });
+  app.post("/v1/secrets/:id/delete", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    return sendR(reply, await deleteSecret(db, id, req.user!));
   });
 
   // ---- замер задержки ввода (критерий M3: ≤ 300 мс) ----
