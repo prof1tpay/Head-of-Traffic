@@ -28,3 +28,11 @@ export async function listDevices(adbPath = process.env.ADB_PATH ?? "adb"): Prom
     return null;
   }
 }
+
+/** Команда на конкретном устройстве: `adb -s <serial> <args>`. execFile — без shell на хосте, аргументы не склеиваются. */
+export function adbExec(adbPath = process.env.ADB_PATH ?? "adb") {
+  return async (serial: string, args: string[], timeoutMs: number): Promise<string> => {
+    const { stdout } = await run(adbPath, ["-s", serial, ...args], { timeout: timeoutMs, maxBuffer: 16 * 1024 * 1024 });
+    return stdout;
+  };
+}

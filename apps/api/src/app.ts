@@ -3,16 +3,40 @@ import cookie from "@fastify/cookie";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type pg from "pg";
 import { z } from "zod";
+import { DEVICE_STATES, DeviceNameSchema, GroupNameSchema, HeartbeatSchema, MANUAL_TARGETS, TagSchema } from "@pfo/shared";
 import { checkTotp, createUser, login, logout, revokeAllSessions, userFromToken, type User } from "./auth.js";
 import { appendEvent } from "./events.js";
 import { decideAction, dispatchQueued, recordResult, submitAction } from "./gate.js";
+import {
+  createGroup, deleteGroup, enrollDevice, getDevice, listDevices, listGroups, listHosts, processHeartbeat,
+  renameGroup, telemetrySeries, transitionDevice, updateDevice, type Result,
+} from "./devices.js";
 
-const Heartbeat = z.object({
-  hostId: z.string().min(1).max(64),
-  hostName: z.string().min(1).max(128),
-  os: z.string().max(64),
-  agentVersion: z.string().max(32),
-  devices: z.array(z.object({ serial: z.string().min(1).max(128), adbState: z.string().max(32) })).max(1000),
+const Uuid = z.string().uuid();
+const Enroll = z.object({
+  name: DeviceNameSchema,
+  groupIds: z.array(Uuid).min(1).max(50),
+  tags: z.array(TagSchema).max(30).default([]),
+});
+const UpdateDevice = z.object({
+  name: DeviceNameSchema.optional(),
+  tags: z.array(TagSchema).max(30).optional(),
+  groupIds: z.array(Uuid).max(50).optional(),
+});
+const Transition = z.object({ to: z.enum(MANUAL_TARGETS) });
+const GroupBody = z.object({ name: GroupNameSchema });
+const DeviceQuery = z.object({
+  state: z.enum(DEVICE_STATES).optional(),
+  tag: TagSchema.optional(),
+  group: Uuid.optional(),
+  retired: z.enum(["0", "1"]).default("0"),
+});
+const SeriesQuery = z.object({ hours: z.coerce.number().int().min(1).max(720).default(24) });
+const EventsQuery = z.object({
+  limit: z.coerce.number().int().min(1).max(500).default(100),
+  before: z.coerce.number().int().positive().optional(),
+  type: z.string().regex(/^[a-z_.]{1,64}$/).optional(),
+  device: z.string().max(64).optional(),
 });
 const Login = z.object({ username: z.string().max(64), password: z.string().max(256), totp: z.string().max(6) });
 const Decide = z.object({ totp: z.string().max(6).optional() });
@@ -127,19 +151,93 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     });
   }
 
+  // ---- реестр устройств (M2) ----
+  const send = (reply: FastifyReply, r: Result<object>) => {
+    if (!r.ok) return reply.code(r.code).send({ error: r.reason });
+    const { ok: _ok, ...rest } = r;
+    return { ok: true, ...rest };
+  };
+  const idParam = (req: FastifyRequest) => {
+    const id = (req.params as { id: string }).id;
+    return Uuid.safeParse(id).success ? id : null;
+  };
+
+  app.get("/v1/hosts", { preHandler: requireUser }, async () => ({ hosts: await listHosts(db) }));
+
+  app.get("/v1/devices", { preHandler: requireUser }, async (req, reply) => {
+    const q = DeviceQuery.safeParse(req.query);
+    if (!q.success) return reply.code(400).send({ error: "bad request" });
+    return { devices: await listDevices(db, { state: q.data.state, tag: q.data.tag, groupId: q.data.group, includeRetired: q.data.retired === "1" }) };
+  });
+  app.get("/v1/devices/:id", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    const d = await getDevice(db, id);
+    return d ? { device: d } : reply.code(404).send({ error: "not found" });
+  });
+  app.get("/v1/devices/:id/telemetry", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const q = SeriesQuery.safeParse(req.query);
+    if (!id || !q.success) return reply.code(400).send({ error: "bad request" });
+    return telemetrySeries(db, id, q.data.hours);
+  });
+  app.post("/v1/devices/:id/enroll", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const b = Enroll.safeParse(req.body);
+    if (!id || !b.success) return reply.code(400).send({ error: "bad request" });
+    return send(reply, await enrollDevice(db, id, { ...b.data, tags: [...new Set(b.data.tags)] }, req.user!));
+  });
+  app.post("/v1/devices/:id", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const b = UpdateDevice.safeParse(req.body);
+    if (!id || !b.success) return reply.code(400).send({ error: "bad request" });
+    const tags = b.data.tags ? [...new Set(b.data.tags)] : undefined;
+    return send(reply, await updateDevice(db, id, { ...b.data, tags }, req.user!));
+  });
+  app.post("/v1/devices/:id/transition", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const b = Transition.safeParse(req.body);
+    if (!id || !b.success) return reply.code(400).send({ error: "bad request" });
+    return send(reply, await transitionDevice(db, id, b.data.to, req.user!));
+  });
+
+  app.get("/v1/groups", { preHandler: requireUser }, async () => ({ groups: await listGroups(db) }));
+  app.post("/v1/groups", { preHandler: requireUser }, async (req, reply) => {
+    const b = GroupBody.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "bad request" });
+    return send(reply, await createGroup(db, b.data.name, req.user!));
+  });
+  app.post("/v1/groups/:id", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const b = GroupBody.safeParse(req.body);
+    if (!id || !b.success) return reply.code(400).send({ error: "bad request" });
+    return send(reply, await renameGroup(db, id, b.data.name, req.user!));
+  });
+  app.post("/v1/groups/:id/delete", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    return send(reply, await deleteGroup(db, id, req.user!));
+  });
+
+  // Лента событий: источник для UI (M7) и Шефа (M6). Только реальные записи журнала.
+  app.get("/v1/events", { preHandler: requireUser }, async (req, reply) => {
+    const q = EventsQuery.safeParse(req.query);
+    if (!q.success) return reply.code(400).send({ error: "bad request" });
+    const { rows } = await db.query(
+      `SELECT id, ts, actor, type, payload FROM event
+        WHERE ($1::bigint IS NULL OR id < $1) AND ($2::text IS NULL OR type LIKE $2 || '%')
+          AND ($3::text IS NULL OR payload->>'id' = $3)
+        ORDER BY id DESC LIMIT $4`,
+      [q.data.before ?? null, q.data.type ?? null, q.data.device ?? null, q.data.limit],
+    );
+    return { events: rows.map((r) => ({ ...r, id: Number(r.id) })) };
+  });
+
   // ---- агент ----
   app.post("/v1/agent/heartbeat", { preHandler: requireAgent }, async (req, reply) => {
-    const body = Heartbeat.safeParse(req.body);
+    const body = HeartbeatSchema.safeParse(req.body);
     if (!body.success) return reply.code(400).send({ error: "bad request" });
-    const hb = body.data;
-    const { rows } = await db.query<{ inserted: boolean }>(
-      `INSERT INTO host(id, name, os, agent_version, last_seen) VALUES ($1,$2,$3,$4,now())
-       ON CONFLICT (id) DO UPDATE SET name=EXCLUDED.name, os=EXCLUDED.os, agent_version=EXCLUDED.agent_version, last_seen=now()
-       RETURNING (xmax = 0) AS inserted`,
-      [hb.hostId, hb.hostName, hb.os, hb.agentVersion],
-    );
-    if (rows[0]?.inserted) await appendEvent(db, { actor: `agent:${hb.hostId}`, type: "host.registered", payload: { name: hb.hostName } });
-    return { ok: true, seenDevices: hb.devices.length };
+    return processHeartbeat(db, body.data);
   });
   app.get("/v1/agent/actions", { preHandler: requireAgent }, async () => ({ actions: await dispatchQueued(db, opts.gatePrivateKey) }));
   app.post("/v1/agent/actions/:id/result", { preHandler: requireAgent }, async (req, reply) => {
