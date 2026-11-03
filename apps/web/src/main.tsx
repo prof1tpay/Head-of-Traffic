@@ -1,27 +1,106 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { api, ApiError, type Me } from "./api";
+import { ApksPage } from "./pages/Apks";
+import { ApprovalsPage } from "./pages/Approvals";
+import { DevicePage } from "./pages/Device";
+import { DevicesPage } from "./pages/Devices";
+import { EventsPage } from "./pages/Events";
 import "./tokens.css";
+import "./app.css";
 
-type Health = "loading" | "ok" | "down";
-
-function App() {
-  const [health, setHealth] = useState<Health>("loading");
+/** Маршрут из hash: #/devices, #/devices/<id>, #/approvals, #/apks, #/events. */
+function useRoute() {
+  const [hash, setHash] = useState(location.hash || "#/devices");
   useEffect(() => {
-    const check = () =>
-      fetch("/api/health").then((r) => setHealth(r.ok ? "ok" : "down")).catch(() => setHealth("down"));
-    check();
-    const t = setInterval(check, 10_000);
-    return () => clearInterval(t);
+    const on = () => setHash(location.hash || "#/devices");
+    addEventListener("hashchange", on);
+    return () => removeEventListener("hashchange", on);
   }, []);
-  const label = { loading: "проверяю…", ok: "API на связи", down: "нет связи с API" }[health];
-  const color = { loading: "var(--muted)", ok: "var(--ok)", down: "var(--error)" }[health];
+  return hash.slice(2).split("/");
+}
+
+function Login({ onDone }: { onDone: (u: Me) => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [totp, setTotp] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setError("");
+    try {
+      const r = await api<{ user: Me }>("/v1/auth/login", { body: { username, password, totp } });
+      onDone(r.user);
+    } catch (e) {
+      setError(e instanceof ApiError && e.status === 423 ? "Слишком много ошибок. Вход заблокирован на 15 минут." : "Неверный логин, пароль или код.");
+    } finally {
+      setBusy(false);
+    }
+  };
   return (
-    <main style={{ padding: 24, maxWidth: 720, margin: "0 auto" }}>
-      <h1 style={{ marginTop: 0 }}>Phone Farm OS</h1>
-      <p style={{ color: "var(--muted)" }}>Каркас M0. Реестр устройств появится в M2.</p>
-      <p><span style={{ color }}>●</span> {label}</p>
+    <main className="login">
+      <form className="card login-card" onSubmit={submit}>
+        <h1>Phone Farm OS</h1>
+        <label>Логин<input autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required /></label>
+        <label>Пароль<input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required /></label>
+        <label>Код из Google Authenticator
+          <input inputMode="numeric" autoComplete="one-time-code" pattern="\d{6}" maxLength={6} value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, ""))} required />
+        </label>
+        {error && <p className="error-text" role="alert">{error}</p>}
+        <button className="primary" disabled={busy}>{busy ? "Проверяю…" : "Войти"}</button>
+      </form>
     </main>
   );
+}
+
+const NAV = [
+  ["devices", "Устройства"],
+  ["approvals", "Подтверждения"],
+  ["apks", "APK"],
+  ["events", "Журнал"],
+] as const;
+
+function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
+  const route = useRoute();
+  const [pending, setPending] = useState(0);
+  useEffect(() => {
+    const load = () => api("/v1/actions?status=awaiting_approval").then((r) => setPending(r.actions.length)).catch(() => {});
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, []);
+  const page = route[0] === "devices" && route[1] ? <DevicePage id={route[1]} me={me} />
+    : route[0] === "approvals" ? <ApprovalsPage me={me} />
+    : route[0] === "apks" ? <ApksPage />
+    : route[0] === "events" ? <EventsPage />
+    : <DevicesPage />;
+  return (
+    <div className="shell">
+      <nav className="side" aria-label="Разделы">
+        <div className="brand">Phone Farm OS</div>
+        {NAV.map(([key, label]) => (
+          <a key={key} href={`#/${key}`} className={route[0] === key ? "active" : ""}>
+            {label}{key === "approvals" && pending > 0 && <span className="badge">{pending}</span>}
+          </a>
+        ))}
+        <div className="side-foot">
+          <span className="muted">{me.username} · {me.role === "owner" ? "Owner" : "Operator"}</span>
+          <button className="link" onClick={async () => { await api("/v1/auth/logout", { body: {} }).catch(() => {}); onLogout(); }}>Выйти</button>
+        </div>
+      </nav>
+      <main className="content">{page}</main>
+    </div>
+  );
+}
+
+function App() {
+  const [me, setMe] = useState<Me | null | undefined>(undefined);
+  useEffect(() => { api<{ user: Me }>("/v1/me").then((r) => setMe(r.user)).catch(() => setMe(null)); }, []);
+  if (me === undefined) return <main className="login"><p className="muted">Подключаюсь к API…</p></main>;
+  if (me === null) return <Login onDone={setMe} />;
+  return <Shell me={me} onLogout={() => setMe(null)} />;
 }
 
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);

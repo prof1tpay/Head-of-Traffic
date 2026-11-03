@@ -18,6 +18,16 @@ brew list --cask android-platform-tools >/dev/null 2>&1 || brew install --cask a
 brew services start postgresql@16
 PG_BIN="$(brew --prefix postgresql@16)/bin"
 
+echo "→ scrcpy-server v5.0.1 (экран телефона). Версия закреплена: протокол сверен именно с ней"
+SCRCPY_DIR="$HOME/Library/Application Support/PhoneFarmOS"
+SCRCPY_FILE="$SCRCPY_DIR/scrcpy-server-v5.0.1"
+SCRCPY_SHA256=764eb6f79811d5211fe9df341120882ba9994c7a61b897d7bf3fb662e53bc536
+mkdir -p "$SCRCPY_DIR"
+if ! echo "$SCRCPY_SHA256  $SCRCPY_FILE" | shasum -a 256 -c - >/dev/null 2>&1; then
+  curl -fsSL -o "$SCRCPY_FILE" https://github.com/Genymobile/scrcpy/releases/download/v5.0.1/scrcpy-server-v5.0.1
+  echo "$SCRCPY_SHA256  $SCRCPY_FILE" | shasum -a 256 -c - || { rm -f "$SCRCPY_FILE"; echo "SHA-256 scrcpy-server не совпал — прерываю"; exit 1; }
+fi
+
 echo "→ База данных"
 for i in {1..20}; do "$PG_BIN/pg_isready" -q && break; sleep 1; done
 "$PG_BIN/psql" -d postgres -tc "SELECT 1 FROM pg_roles WHERE rolname='pfo'" | grep -q 1 || "$PG_BIN/psql" -d postgres -c "CREATE ROLE pfo LOGIN PASSWORD 'pfo'"

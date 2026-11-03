@@ -1,9 +1,17 @@
-import { timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createReadStream, createWriteStream } from "node:fs";
+import { mkdir, rename, stat, unlink } from "node:fs/promises";
+import path from "node:path";
+import { Transform, type Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import cookie from "@fastify/cookie";
+import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type pg from "pg";
 import { z } from "zod";
-import { DEVICE_STATES, DeviceNameSchema, GroupNameSchema, HeartbeatSchema, MANUAL_TARGETS, TagSchema } from "@pfo/shared";
+import { ActionTiming, DEVICE_STATES, DeviceNameSchema, FromViewer, GroupNameSchema, HeartbeatSchema, MANUAL_TARGETS, TagSchema, type ToViewer } from "@pfo/shared";
+import { ApkError, inspectApkFile } from "./apk.js";
+import { AgentHub, ScreenHub, type ResultEvent } from "./hub.js";
 import { checkTotp, createUser, login, logout, revokeAllSessions, userFromToken, type User } from "./auth.js";
 import { appendEvent } from "./events.js";
 import { decideAction, dispatchQueued, recordResult, submitAction } from "./gate.js";
@@ -41,11 +49,23 @@ const EventsQuery = z.object({
 const Login = z.object({ username: z.string().max(64), password: z.string().max(256), totp: z.string().max(6) });
 const Decide = z.object({ totp: z.string().max(6).optional() });
 const NewUser = z.object({ username: z.string().regex(/^[a-z0-9_.-]{3,32}$/), password: z.string().min(12).max(256) });
-const Result = z.object({ ok: z.boolean(), detail: z.string().max(5000).default("") });
+const Result = z.object({ ok: z.boolean(), detail: z.string().max(5000).default(""), timing: ActionTiming.optional() });
+const ActionsQuery = z.object({ status: z.enum(["awaiting_approval", "queued", "sent", "done", "failed", "rejected", "denied"]).optional() });
+const Sha = z.string().regex(/^[a-f0-9]{64}$/);
+const MAX_APK_BYTES = 300 * 1024 * 1024;
 
 const COOKIE = "pfo_session";
 
-export interface AppOptions { db: pg.Pool; agentToken: string; masterKey: string; gatePrivateKey: string; secureCookie?: boolean }
+export interface AppOptions {
+  db: pg.Pool; agentToken: string; masterKey: string; gatePrivateKey: string; secureCookie?: boolean;
+  /** Куда класть APK. */
+  dataDir?: string;
+  /** Origin, с которых браузер может открыть WebSocket экрана (защита от cross-site WebSocket hijacking). */
+  allowedOrigins?: string[];
+  maxStreamsPerHost?: number;
+}
+
+export const DEFAULT_ORIGINS = ["http://127.0.0.1:7301", "http://localhost:7301"];
 
 declare module "fastify" { interface FastifyRequest { user?: User; hostId?: string } }
 
@@ -63,13 +83,23 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     bodyLimit: 1_000_000,
   });
   app.register(cookie);
+  app.register(websocket, { options: { maxPayload: 16 * 1024 * 1024 } });
+  const agents = new AgentHub(db, opts.gatePrivateKey, app.log);
+  const screens = new ScreenHub(db, agents, app.log, opts.maxStreamsPerHost ?? 4);
+  app.addHook("onClose", async () => { screens.closeAll(); agents.close(); });
+  const dataDir = opts.dataDir ?? path.resolve("data");
+  const origins = new Set(opts.allowedOrigins ?? DEFAULT_ORIGINS);
 
   // CSRF: изменяющие запросы принимаем только как JSON — обычная HTML-форма с чужого сайта так не умеет. Плюс SameSite=Strict.
+  // Исключение — загрузка APK: бинарное тело, но с собственным заголовком, который чужой сайт без CORS не пришлёт.
   app.addHook("onRequest", async (req, reply) => {
-    if (req.method === "POST" && !String(req.headers["content-type"] ?? "").startsWith("application/json")) {
+    if (req.method !== "POST") return;
+    const isUpload = req.url === "/v1/apks" && req.headers["x-pfo-upload"] === "1";
+    if (!isUpload && !String(req.headers["content-type"] ?? "").startsWith("application/json")) {
       return reply.code(415).send({ error: "json only" });
     }
   });
+  app.addContentTypeParser(["application/vnd.android.package-archive", "application/octet-stream"], (_req, payload, done) => done(null, payload));
 
   const requireUser = async (req: FastifyRequest, reply: FastifyReply) => {
     const user = await userFromToken(db, req.cookies[COOKIE]);
@@ -129,10 +159,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const u = req.user!;
     return submitAction(db, (req.body as { action?: unknown })?.action, { kind: u.role, id: u.id });
   });
-  app.get("/v1/actions", { preHandler: requireUser }, async () => {
+  app.get("/v1/actions", { preHandler: requireUser }, async (req, reply) => {
+    const q = ActionsQuery.safeParse(req.query);
+    if (!q.success) return reply.code(400).send({ error: "bad request" });
     const { rows } = await db.query(
-      `SELECT id, type, device_ids, actor, decision, reason, status, requires_totp, created_at, updated_at, result
-         FROM action ORDER BY created_at DESC LIMIT 200`,
+      `SELECT id, type, device_ids, params, actor, decision, reason, status, requires_totp, created_at, updated_at, result
+         FROM action WHERE ($1::text IS NULL OR status = $1) ORDER BY created_at DESC LIMIT 200`,
+      [q.data.status ?? null],
     );
     return { actions: rows };
   });
@@ -239,14 +272,137 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!body.success) return reply.code(400).send({ error: "bad request" });
     return processHeartbeat(db, body.data);
   });
-  app.get("/v1/agent/actions", { preHandler: requireAgent }, async () => ({ actions: await dispatchQueued(db, opts.gatePrivateKey) }));
+  // Запасной путь, когда WS агента недоступен. С x-host-id — только действия устройств этого хоста.
+  app.get("/v1/agent/actions", { preHandler: requireAgent }, async (req) => {
+    const host = req.headers["x-host-id"];
+    return { actions: await dispatchQueued(db, opts.gatePrivateKey, typeof host === "string" ? host.slice(0, 64) : undefined) };
+  });
   app.post("/v1/agent/actions/:id/result", { preHandler: requireAgent }, async (req, reply) => {
     const id = (req.params as { id: string }).id;
     const b = Result.safeParse(req.body);
     if (!b.success || !z.string().uuid().safeParse(id).success) return reply.code(400).send({ error: "bad request" });
     const hostId = String(req.headers["x-host-id"] ?? "unknown").slice(0, 64);
-    const ok = await recordResult(db, id, hostId, b.data.ok, b.data.detail);
-    return ok ? { ok: true } : reply.code(409).send({ error: "not in sent state" });
+    const r = await recordResult(db, id, hostId, b.data.ok, b.data.detail, b.data.timing);
+    if (!r.recorded) return reply.code(409).send({ error: "not in sent state" });
+    agents.notifyResult({ id, ok: b.data.ok, detail: b.data.detail, serverMs: r.serverMs, agentMs: b.data.timing?.agentMs, via: b.data.timing?.via });
+    return { ok: true };
+  });
+
+  // ---- APK (M3) ----
+  app.post("/v1/apks", { preHandler: requireUser }, async (req, reply) => {
+    const body = req.body as Readable | undefined;
+    if (!body || typeof (body as Readable).pipe !== "function") return reply.code(415).send({ error: "send the APK as application/octet-stream" });
+    const name = String(req.headers["x-file-name"] ?? "app.apk").replace(/[^\w.\- ]/g, "_").slice(0, 128);
+    await mkdir(path.join(dataDir, "apks"), { recursive: true });
+    const tmp = path.join(dataDir, "apks", `.upload-${randomBytes(8).toString("hex")}`);
+    const hash = createHash("sha256");
+    let size = 0;
+    const meter = new Transform({
+      transform(chunk: Buffer, _e, cb) {
+        size += chunk.length;
+        if (size > MAX_APK_BYTES) return cb(new ApkError("файл больше 300 МБ"));
+        hash.update(chunk);
+        cb(null, chunk);
+      },
+    });
+    try {
+      await pipeline(body, meter, createWriteStream(tmp));
+      const info = await inspectApkFile(tmp);
+      const sha256 = hash.digest("hex");
+      await rename(tmp, path.join(dataDir, "apks", `${sha256}.apk`));
+      await db.query(
+        `INSERT INTO apk(sha256, package, version_code, version_name, size, signature, file_name, uploaded_by)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT (sha256) DO NOTHING`,
+        [sha256, info.package, info.versionCode, info.versionName, size, info.signature, name, req.user!.id],
+      );
+      await appendEvent(db, { actor: `${req.user!.role}:${req.user!.id}`, type: "apk.uploaded", payload: { sha256, ...info, size }, audit: true });
+      return { sha256, ...info, size };
+    } catch (e) {
+      await unlink(tmp).catch(() => {});
+      if (e instanceof ApkError) return reply.code(400).send({ error: e.message });
+      throw e;
+    }
+  });
+  app.get("/v1/apks", { preHandler: requireUser }, async () => {
+    const { rows } = await db.query(`SELECT sha256, package, version_code, version_name, size, signature, file_name, created_at FROM apk ORDER BY created_at DESC LIMIT 200`);
+    return { apks: rows };
+  });
+  app.get("/v1/agent/apks/:sha", { preHandler: requireAgent }, async (req, reply) => {
+    const sha = (req.params as { sha: string }).sha;
+    if (!Sha.safeParse(sha).success) return reply.code(400).send({ error: "bad sha" });
+    const known = await db.query(`SELECT 1 FROM apk WHERE sha256=$1`, [sha]);
+    const file = path.join(dataDir, "apks", `${sha}.apk`);
+    if (!known.rowCount || !(await stat(file).catch(() => null))) return reply.code(404).send({ error: "not found" });
+    return reply.type("application/vnd.android.package-archive").send(createReadStream(file));
+  });
+
+  // ---- замер задержки ввода (критерий M3: ≤ 300 мс) ----
+  app.get("/v1/metrics/input-latency", { preHandler: requireUser }, async (req) => {
+    const minutes = Math.min(10_080, Math.max(1, Number((req.query as { minutes?: string }).minutes ?? 60) || 60));
+    const { rows } = await db.query(
+      `SELECT coalesce(result->'timing'->>'via', 'unknown') AS via, count(*)::int AS n,
+              round(percentile_cont(0.5) WITHIN GROUP (ORDER BY (result->>'serverMs')::float)::numeric, 1)::float AS p50_ms,
+              round(percentile_cont(0.95) WITHIN GROUP (ORDER BY (result->>'serverMs')::float)::numeric, 1)::float AS p95_ms,
+              round(max((result->>'serverMs')::float)::numeric, 1)::float AS max_ms
+         FROM action WHERE type='input' AND status='done' AND result ? 'serverMs'
+          AND updated_at > now() - make_interval(mins => $1)
+        GROUP BY 1 ORDER BY 1`,
+      [minutes],
+    );
+    return { minutes, targetMs: 300, byPath: rows };
+  });
+
+  // ---- WebSocket: агент и экран (M3) ----
+  app.register(async (ws) => {
+    ws.get("/v1/agent/ws", { websocket: true, preHandler: requireAgent }, (socket, req) => {
+      const host = String(req.headers["x-host-id"] ?? "").slice(0, 64);
+      if (!host) return socket.close(4400, "x-host-id required");
+      agents.attach(host, socket);
+    });
+
+    ws.get("/v1/agent/stream/:sid", { websocket: true, preHandler: requireAgent }, (socket, req) => {
+      const sid = (req.params as { sid: string }).sid;
+      if (!Uuid.safeParse(sid).success) return socket.close(4400, "bad sid");
+      screens.attachAgentStream(sid, String(req.headers["x-host-id"] ?? ""), socket);
+    });
+
+    const checkOrigin = async (req: FastifyRequest, reply: FastifyReply) => {
+      const origin = req.headers.origin;
+      if (origin && !origins.has(origin)) return reply.code(403).send({ error: "origin not allowed" });
+    };
+    ws.get("/v1/devices/:id/screen", { websocket: true, preHandler: [checkOrigin, requireUser] }, async (socket, req) => {
+      const say = (m: ToViewer) => { if (socket.readyState === 1) socket.send(JSON.stringify(m)); };
+      const id = (req.params as { id: string }).id;
+      const user = req.user!;
+      const { rows } = Uuid.safeParse(id).success
+        ? await db.query(`SELECT id, serial, host_id, state, adb_state FROM device WHERE id=$1`, [id])
+        : { rows: [] };
+      const d = rows[0];
+      if (!d || !["online", "degraded", "maintenance", "incident"].includes(d.state) || d.adb_state !== "device") {
+        say({ t: "status", state: "error", reason: d ? "телефон не на связи" : "устройство не найдено" });
+        return socket.close(1008, "device not available");
+      }
+      // Ввод с экрана: каждое касание — действие через Gate, в аудите. Ответ «исполнено» — когда агент доложил.
+      const pending = new Map<string, number>();
+      const onResult = (e: ResultEvent) => {
+        const rid = pending.get(e.id);
+        if (rid === undefined) return;
+        pending.delete(e.id);
+        say({ t: "input_done", rid, ok: e.ok, detail: e.detail, serverMs: e.serverMs ?? -1, agentMs: e.agentMs, via: e.via });
+      };
+      agents.on("result", onResult);
+      socket.on("close", () => agents.off("result", onResult));
+      socket.on("message", async (data, isBinary) => {
+        const receivedAt = performance.now();
+        if (isBinary) return;
+        let msg: FromViewer;
+        try { msg = FromViewer.parse(JSON.parse(data.toString())); } catch { return; }
+        const r = await submitAction(db, { type: "input", deviceId: id, input: msg.input }, { kind: user.role, id: user.id }, receivedAt);
+        if (r.decision === "allow") pending.set(r.id, msg.rid);
+        say({ t: "input_ack", rid: msg.rid, decision: r.decision, reason: r.reason, actionId: r.id });
+      });
+      await screens.addViewer(d, socket, user);
+    });
   });
 
   return app;

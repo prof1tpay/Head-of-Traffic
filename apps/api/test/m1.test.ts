@@ -38,6 +38,10 @@ describe.skipIf(!url)("M1: auth, roles, gate", () => {
     await migrate(db, MIGRATIONS_DIR);
     owner = await createUser(db, masterKey, { username: "owner", password: "correct horse battery", role: "owner" });
     operator = await createUser(db, masterKey, { username: "colleague", password: "another long pass", role: "operator" });
+    // Gate (M3) пускает действия только к устройствам из реестра и ставит только загруженные APK.
+    await db.query(`INSERT INTO host(id, name, os, agent_version) VALUES ('mac1','Mac','darwin','t')`);
+    await db.query(`INSERT INTO device(id, serial, host_id, state, adb_state) VALUES ('d1','S1','mac1','online','device'), ('race','S2','mac1','online','device')`);
+    await db.query(`INSERT INTO apk(sha256, package, size, signature, file_name) VALUES ($1,'com.example',1,'v2+','x.apk')`, ["b".repeat(64)]);
     app = buildApp({ db, agentToken: AGENT, masterKey, gatePrivateKey: gate.privateKey });
   });
   afterAll(async () => { await app?.close(); await db?.end(); });
