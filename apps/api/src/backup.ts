@@ -113,7 +113,7 @@ export class Backups {
   private async checkVersions() {
     const server = Math.floor(Number((await this.d.db.query(`SHOW server_version_num`)).rows[0].server_version_num) / 10000);
     const out = await new Promise<string>((resolve) => {
-      const p = spawn(this.bin("pg_dump"), ["--version"], { env: { PATH: process.env.PATH }, stdio: ["ignore", "pipe", "ignore"] });
+      const p = spawn(this.bin("pg_dump"), ["--version"], { env: { PATH: process.env.PATH, HOME: process.env.HOME }, stdio: ["ignore", "pipe", "ignore"] });
       let o = "";
       p.stdout.on("data", (c) => { o += c; });
       p.on("error", () => resolve(""));

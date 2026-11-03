@@ -120,7 +120,7 @@ describe.skipIf(!url || !hasPgDump)("M8: backups — daily dump, encrypted exter
     const ok = await http("POST", "/v1/backup/settings", { value, totp: codeAt(ownerSecret, 0) });
     expect(ok.status).toBe(200);
     // Секретного ключа нет нигде в базе: ни в настройках, ни в журнале.
-    const dump = execFileSync("pg_dump", ["--data-only", url!]).toString();
+    const dump = execFileSync(process.env.PG_BIN ? path.join(process.env.PG_BIN, "pg_dump") : "pg_dump", ["--data-only", url!]).toString();
     expect(dump).not.toContain(k.body.identity);
     expect(dump).toContain(k.body.recipient);
   });
