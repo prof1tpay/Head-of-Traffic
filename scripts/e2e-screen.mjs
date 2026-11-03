@@ -29,13 +29,13 @@ execFileSync("ffmpeg", ["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi
   "-bsf:v", "h264_mp4toannexb", "-f", "h264", `${S}/test.h264`]);
 const procs = [];
 const run = (name, cmd, args, env = {}) => {
-  const p = spawn(cmd, args, { cwd: R, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const p = spawn(cmd, args, { cwd: R, env: { ...process.env, ...env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   p.stdout.on("data", (d) => process.env.VERBOSE && process.stdout.write(`[${name}] ${d}`));
   p.stderr.on("data", (d) => process.stdout.write(`[${name}!] ${d}`));
   procs.push(p);
   return p;
 };
-const cleanup = () => procs.forEach((p) => p.kill());
+const cleanup = () => procs.forEach((p) => { try { process.kill(-p.pid, "SIGTERM"); } catch { p.kill(); } });
 process.on("exit", cleanup);
 
 run("api", "node", [`${R}/apps/api/dist/main.js`], { LOG_LEVEL: "warn", DATA_DIR: `${S}/data`, API_PORT: "7300" });

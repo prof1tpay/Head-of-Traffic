@@ -162,6 +162,13 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     }
   });
   app.addContentTypeParser(["application/vnd.android.package-archive", "application/octet-stream"], (_req, payload, done) => done(null, payload));
+  // Заголовки безопасности: ответы API не встраиваются в чужие страницы и не «угадываются» браузером как HTML (logcat — text/plain).
+  app.addHook("onSend", async (_req, reply, payload) => {
+    reply.header("x-content-type-options", "nosniff");
+    reply.header("x-frame-options", "DENY");
+    reply.header("referrer-policy", "no-referrer");
+    return payload;
+  });
 
   const requireUser = async (req: FastifyRequest, reply: FastifyReply) => {
     const user = await userFromToken(db, req.cookies[COOKIE]);
@@ -604,10 +611,17 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     await appendEvent(db, { actor: `${req.user!.role}:${req.user!.id}`, type: "chief.note_added", payload: { noteId: id, device: b.data.deviceId ?? undefined }, audit: true });
     return { ok: true, id };
   });
+  // Удалить заметку может Owner или её автор (Operator не удаляет чужое — критерий L «Вход»); удаление — в аудите.
   app.post("/v1/chief/notes/:id/delete", { preHandler: requireUser }, async (req, reply) => {
     const id = idParam(req);
     if (!id) return reply.code(400).send({ error: "bad id" });
-    await db.query(`DELETE FROM chief_note WHERE id=$1`, [id]);
+    const u = req.user!;
+    const r = await db.query(`DELETE FROM chief_note WHERE id=$1 AND ($2 OR created_by=$3) RETURNING id`, [id, u.role === "owner", u.id]);
+    if (!r.rowCount) {
+      const exists = (await db.query(`SELECT 1 FROM chief_note WHERE id=$1`, [id])).rowCount;
+      return reply.code(exists ? 403 : 404).send({ error: exists ? "only the owner or the author can delete this note" : "not found" });
+    }
+    await appendEvent(db, { actor: `${u.role}:${u.id}`, type: "chief.note_deleted", payload: { noteId: id }, audit: true });
     return { ok: true };
   });
 

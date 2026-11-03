@@ -63,8 +63,8 @@ const waitFor = async (f, ms = 30000) => { const end = Date.now() + ms; for (;;)
 const DEV = `${S}/devices.txt`;
 writeFileSync(DEV, "emulator-5554\tdevice\n");
 const procs = [];
-const run = (cmd, args, env = {}) => { const p = spawn(cmd, args, { cwd: R, env: { ...process.env, ...env }, stdio: "ignore" }); procs.push(p); };
-process.on("exit", () => procs.forEach((p) => p.kill()));
+const run = (cmd, args, env = {}) => { const p = spawn(cmd, args, { cwd: R, env: { ...process.env, ...env }, detached: true, stdio: "ignore" }); procs.push(p); };
+process.on("exit", () => procs.forEach((p) => { try { process.kill(-p.pid, "SIGTERM"); } catch { p.kill(); } }));
 run("node", [`${R}/apps/api/dist/main.js`], { LOG_LEVEL: "warn", DATA_DIR: `${S}/data`, API_PORT: "7300", TELEGRAM_API_ROOT: `http://127.0.0.1:${tgPort}` });
 await sleep(2500);
 const db = new pg.Pool({ connectionString: process.env.DATABASE_URL });

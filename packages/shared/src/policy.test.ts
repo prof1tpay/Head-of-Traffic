@@ -46,6 +46,8 @@ describe("gate", () => {
   it("requires approval for scripts only on more than one device", () => {
     expect(evaluate({ type: "run_script", deviceIds: ["d1"], scriptId: "s" }, operator, [], now).decision).toBe("allow");
     expect(evaluate({ type: "run_script", deviceIds: ["d1", "d2"], scriptId: "s" }, operator, [], now).decision).toBe("needs_approval");
+    // Шеф скрипты только предлагает: даже на одном телефоне — ждёт человека (Blueprint H, таблица ролей).
+    expect(evaluate({ type: "run_script", deviceIds: ["d1"], scriptId: "s" }, chief, [], now).decision).toBe("needs_approval");
   });
 
   it("factory reset: owner only, with TOTP", () => {

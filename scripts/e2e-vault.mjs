@@ -21,11 +21,11 @@ writeFileSync(DEV, "emulator-5554\tdevice\n");
 let apiLog = "";
 const procs = [];
 const run = (name, cmd, args, env = {}) => {
-  const p = spawn(cmd, args, { cwd: R, env: { ...process.env, ...env }, stdio: ["ignore", "pipe", "pipe"] });
+  const p = spawn(cmd, args, { cwd: R, env: { ...process.env, ...env }, detached: true, stdio: ["ignore", "pipe", "pipe"] });
   if (name === "api") { p.stdout.on("data", (d) => (apiLog += d)); p.stderr.on("data", (d) => (apiLog += d)); }
   procs.push(p);
 };
-process.on("exit", () => procs.forEach((p) => p.kill()));
+process.on("exit", () => procs.forEach((p) => { try { process.kill(-p.pid, "SIGTERM"); } catch { p.kill(); } }));
 const codeFor = (secret, step) => { authenticator.options = { step: 30, window: 0, epoch: (Math.floor(Date.now() / 30000) + step) * 30000 }; const c = authenticator.generate(secret); authenticator.options = { step: 30, window: 1 }; return c; };
 
 run("api", "node", [`${R}/apps/api/dist/main.js`], { LOG_LEVEL: "info", DATA_DIR: `${S}/data`, API_PORT: "7300" });

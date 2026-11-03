@@ -11,9 +11,13 @@ export async function api<T = any>(path: string, init: { method?: string; body?:
     credentials: "same-origin",
   });
   const data = await r.json().catch(() => ({}));
+  // Сессия истекла или отозвана — оболочка возвращает на экран входа, а не показывает «нет связи».
+  if (r.status === 401 && path !== "/v1/auth/login" && path !== "/v1/me") dispatchEvent(new Event(UNAUTHORIZED));
   if (!r.ok) throw new ApiError(r.status, data.error ?? `HTTP ${r.status}`);
   return data as T;
 }
+
+export const UNAUTHORIZED = "pfo-unauthorized";
 
 export async function uploadApk(file: File) {
   const r = await fetch("/api/v1/apks", {

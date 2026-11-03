@@ -48,7 +48,8 @@ export interface Manifest {
 type Kind = "daily" | "external" | "restore_check";
 type Trigger = "schedule" | "manual";
 
-const LOCK = 7_310_118; // pg_advisory_lock: одна операция бэкапа на всю систему
+const LOCK = 7_310_118;
+const FILE_RE = /^pfo-\d{8}-\d{6}\.dump(\.age)?$/; // pg_advisory_lock: одна операция бэкапа на всю систему
 
 /** Переменные libpq из DATABASE_URL: пароль не попадает в аргументы процесса (их видно в ps). */
 export function pgEnv(url: string, database?: string): NodeJS.ProcessEnv {
@@ -137,7 +138,12 @@ export class Backups {
     const files = await readdir(dir).catch(() => [] as string[]);
     const out: Manifest[] = [];
     for (const f of files.filter((x) => x.startsWith("pfo-") && x.endsWith(`${suffix}.json`))) {
-      try { out.push(JSON.parse(await readFile(path.join(dir, f), "utf8")) as Manifest); } catch { /* битый манифест пропускаем */ }
+      try {
+        const m = JSON.parse(await readFile(path.join(dir, f), "utf8")) as Manifest;
+        // Внешняя папка может быть общей (облако): имени файла из манифеста не верим — оно обязано совпасть с именем манифеста
+        // и формой pfo-YYYYMMDD-HHMMSS.dump[.age], иначе подложенный манифест мог бы заставить удалить чужой файл.
+        if (m.file === f.slice(0, -".json".length) && FILE_RE.test(m.file) && typeof m.sha256 === "string") out.push(m);
+      } catch { /* битый манифест пропускаем */ }
     }
     return out.sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
@@ -278,6 +284,7 @@ export class Backups {
       const target = new URL(this.d.databaseUrl);
       target.pathname = `/${tmpDb}`;
       const c = new pg.Client({ connectionString: target.toString() });
+      c.on("error", () => {}); // временная база удаляется с FORCE — обрыв этого соединения ожидаем
       await c.connect();
       let restored: Record<string, number>;
       try { restored = await tableCounts(c); } finally { await c.end(); }

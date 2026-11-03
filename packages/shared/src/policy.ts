@@ -9,8 +9,8 @@ export type Decision =
 interface Rule {
   /** Кто может инициировать (для chief — только как предложение, исполняется после решения Gate). */
   actors: readonly ActorKind[];
-  /** Нужна ли апрув человека. Функция — если зависит от параметров. */
-  approval: boolean | ((a: Action) => boolean);
+  /** Нужна ли апрув человека. Функция — если зависит от параметров или от того, кто просит. */
+  approval: boolean | ((a: Action, actor: Actor) => boolean);
   requiresTotp?: boolean;
   /** Не больше N выполненных действий этого типа на устройство за час. */
   perDevicePerHour?: number;
@@ -27,9 +27,11 @@ export const POLICY: Record<ActionType, Rule> = {
   install_apk: { actors: [...HUMANS, "chief"], approval: true },
   update_apk: { actors: [...HUMANS, "chief"], approval: true },
   open_play_store_page: { actors: [...HUMANS], approval: false },
+  // Человек: на одном телефоне сам, на нескольких — с подтверждением. Шеф скрипты только предлагает (Blueprint H, роли):
+  // любой его run_script ждёт человека.
   run_script: {
     actors: [...HUMANS, "chief"],
-    approval: (a) => a.type === "run_script" && a.deviceIds.length > 1,
+    approval: (a, actor) => actor.kind === "chief" || (a.type === "run_script" && a.deviceIds.length > 1),
   },
   screenshot: { actors: [...HUMANS, "runbook"], approval: false, perDevicePerHour: 12 },
   collect_logs: { actors: [...HUMANS, "runbook"], approval: false, perDevicePerHour: 12 },
@@ -66,7 +68,7 @@ export function evaluate(action: Action, actor: Actor, history: readonly Execute
     }
   }
 
-  const needsApproval = typeof rule.approval === "function" ? rule.approval(action) : rule.approval;
+  const needsApproval = typeof rule.approval === "function" ? rule.approval(action, actor) : rule.approval;
   if (needsApproval) {
     return { decision: "needs_approval", reason: `${action.type} requires human approval`, requiresTotp: rule.requiresTotp ?? false };
   }

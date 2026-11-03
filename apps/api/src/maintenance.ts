@@ -30,6 +30,7 @@ export async function startMaintenance(
     const inc = await incidentRetention(db, dataDir);
     await db.query(`SELECT chief_retention()`);
     await db.query(`DELETE FROM host_sample WHERE ts < now() - interval '30 days'`);
+    await db.query(`DELETE FROM backup_run WHERE started_at < now() - interval '400 days'`);
     log.info({ events: ev.rows[0].n, telemetryPartitions: tl.rows[0].n, incidents: inc }, "retention done");
   });
 

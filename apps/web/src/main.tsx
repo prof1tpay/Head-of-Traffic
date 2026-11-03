@@ -1,6 +1,6 @@
 import { StrictMode, useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
-import { api, type Me } from "./api";
+import { api, UNAUTHORIZED, type Me } from "./api";
 import { EmergencyBanner, EmergencyButton, useSwitches } from "./Emergency";
 import { fmtMoney, LangProvider, useL, useLang } from "./i18n";
 import { AccountsPage } from "./pages/Accounts";
@@ -229,6 +229,11 @@ function App() {
   const L = useL();
   const [me, setMe] = useState<Me | null | undefined>(undefined);
   useEffect(() => { api<{ user: Me }>("/v1/me").then((r) => setMe(r.user)).catch(() => setMe(null)); }, []);
+  useEffect(() => {
+    const out = () => setMe(null);
+    addEventListener(UNAUTHORIZED, out);
+    return () => removeEventListener(UNAUTHORIZED, out);
+  }, []);
   if (me === undefined) return <main className="login" id="main"><p className="muted">{L.login.connecting}</p></main>;
   if (me === null) return <Login onDone={setMe} />;
   return <PulseProvider><Shell me={me} onLogout={() => setMe(null)} /></PulseProvider>;

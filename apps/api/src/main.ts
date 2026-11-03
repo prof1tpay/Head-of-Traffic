@@ -11,6 +11,9 @@ const cfg = loadConfig();
 const keys = await loadKeys(cfg);
 const vault = await Vault.create(keys.vaultKey);
 const db = new pg.Pool({ connectionString: cfg.DATABASE_URL });
+// Postgres перезапустился (обновление, сон Mac) — простаивающее соединение шлёт 'error'. Без обработчика Node завершил бы API;
+// пул сам выбросит сломанное соединение и откроет новое при следующем запросе.
+db.on("error", (e) => console.error(`postgres idle client error: ${e.message}`));
 await migrate(db, MIGRATIONS_DIR);
 const backups = new Backups({ db, databaseUrl: cfg.DATABASE_URL, dir: cfg.BACKUP_DIR ?? path.join(cfg.DATA_DIR, "backups"), pgBin: cfg.PG_BIN,
   log: { info: (o, m) => app.log.info(o as object, m), error: (o, m) => app.log.error(o as object, m) } });
@@ -28,6 +31,8 @@ const shutdown = async () => {
   await db.end();
   process.exit(0);
 };
+// Страховка для 72-часовой работы: случайная ошибка базы в фоновом обработчике не должна ронять API.
+process.on("unhandledRejection", (e) => app.log.error({ err: e }, "unhandled rejection"));
 process.on("SIGTERM", shutdown);
 process.on("SIGINT", shutdown);
 

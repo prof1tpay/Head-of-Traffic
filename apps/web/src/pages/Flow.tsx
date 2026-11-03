@@ -99,8 +99,8 @@ function Scheme({ stats, pulse }: { stats: FlowStats | null; pulse: Pulse | null
     if (!grown.length) return;
     const id = Date.now();
     setSparks((s) => [...s, ...grown.map((key, i) => ({ id: id + i, key }))]);
-    const t = setTimeout(() => setSparks((s) => s.filter((x) => x.id < id || x.id >= id + grown.length)), 1600);
-    return () => clearTimeout(t);
+    // Без отмены в cleanup: смена периода не должна оставить огонёк застывшим на конце линии.
+    setTimeout(() => setSparks((s) => s.filter((x) => x.id < id || x.id >= id + grown.length)), 1600);
   }, [stats]);
 
   const e = stats?.edges;

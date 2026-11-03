@@ -37,11 +37,12 @@ export class AgentHub extends EventEmitter {
       if (isBinary) return;
       let msg: FromAgent;
       try { msg = FromAgent.parse(JSON.parse(data.toString())); } catch { return; }
-      if (msg.t === "result") void this.result(hostId, msg);
+      if (msg.t === "result") void this.result(hostId, msg).catch((e) => this.log.error({ err: e }, "agent result failed"));
       else if (msg.t === "stream_error") this.screens?.agentError(msg.sid, msg.reason);
     });
     // Новый агент сразу узнаёт, не нажата ли аварийная остановка «всё».
-    void this.db.query(`SELECT 1 FROM kill_switch WHERE name='all' AND active`).then((r) => { if (r.rowCount) this.sendTo(hostId, { t: "halt", on: true }); });
+    void this.db.query(`SELECT 1 FROM kill_switch WHERE name='all' AND active`).then((r) => { if (r.rowCount) this.sendTo(hostId, { t: "halt", on: true }); })
+      .catch((e) => this.log.error({ err: e }, "halt check failed"));
     ws.on("close", () => {
       if (this.agents.get(hostId) !== ws) return;
       this.agents.delete(hostId);
@@ -146,7 +147,8 @@ export class ScreenHub {
     const stream = s;
     ws.on("close", () => {
       stream.viewers.delete(v);
-      void appendEvent(this.db, { actor, type: "screen.closed", payload: { id: device.id, seconds: Math.round((Date.now() - v.openedAt) / 1000) }, audit: true });
+      void appendEvent(this.db, { actor, type: "screen.closed", payload: { id: device.id, seconds: Math.round((Date.now() - v.openedAt) / 1000) }, audit: true })
+        .catch((e) => this.log.error({ err: e }, "screen.closed event failed"));
       if (!stream.viewers.size && this.bySid.get(stream.sid) === stream) {
         stream.stopTimer = setTimeout(() => this.end(stream, "stopped", "нет зрителей"), IDLE_STOP_MS);
       }

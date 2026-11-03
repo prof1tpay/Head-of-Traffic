@@ -90,6 +90,9 @@ const executor = new Executor({ exec, execBuffer: adbExecBuffer(ADB), uploadFile
 control = new Control({ api: API, apiWs: API_WS, token: TOKEN, hostId: HOST_ID, guard: gateKey ? new ActionGuard(gateKey) : null, executor, streams, log });
 control.start();
 
+// Страховка для 72-часовой работы: сбой сети или adb в фоновом обработчике не должен ронять агента.
+process.on("unhandledRejection", (e) => console.error(`unhandled rejection: ${(e as Error)?.message ?? e}`));
+
 let stopped = false;
 let timer: NodeJS.Timeout | undefined;
 
