@@ -112,6 +112,80 @@ function OwnerSettings() {
   );
 }
 
+interface BackupS { enabled: boolean; dailyTime: string; keepDaily: number; externalEnabled: boolean; externalDir: string; recipient: string; weeklyDay: number; keepExternal: number; restoreCheckDays: number }
+interface BackupRun { kind: "daily" | "external" | "restore_check"; started_at: string; finished_at: string | null; ok: boolean | null; details: { skipped?: string; error?: string } }
+interface BackupStatus { settings: BackupS; runs: BackupRun[]; daily: { file: string }[]; external: { file: string }[]; busy: boolean }
+
+/** Бэкапы (M8): состояние трёх процессов, запуск вручную, папка и ключ внешней копии (со свежим TOTP). */
+function BackupSettingsCard() {
+  const L = useL();
+  const B = L.backup;
+  const S = L.settings;
+  const ago = useAgo();
+  const [st, setSt] = useState<BackupStatus | null>(null);
+  const [form, setForm] = useState<BackupS | null>(null);
+  const [totp, setTotp] = useState("");
+  const [key, setKey] = useState<{ identity: string; recipient: string } | null>(null);
+  const [msg, setMsg] = useState("");
+  const load = async () => { const r = await api<BackupStatus>("/v1/backup"); setSt(r); setForm((f) => f ?? r.settings); };
+  useEffect(() => { void load().catch((e) => setMsg(e.message)); const t = setInterval(() => load().catch(() => {}), 5000); return () => clearInterval(t); }, []);
+  if (!st || !form) return <Card title={B.title}><p className="muted small">{msg || L.common.loading}</p></Card>;
+  const line = (kind: BackupRun["kind"]) => {
+    const r = st.runs.find((x) => x.kind === kind);
+    if (!r) return <span className="muted">{B.never}</span>;
+    if (r.ok === null) return <span className="muted">{L.common.loading}</span>;
+    if (r.details?.skipped === "not_configured") return <span className="badge tone-warn">{B.notConfigured}</span>;
+    return r.ok ? <span className="badge tone-ok">{B.ok(ago(r.finished_at))}</span>
+      : <span className="badge tone-error" title={r.details?.error}>{B.failed(ago(r.finished_at ?? r.started_at))}</span>;
+  };
+  const run = async (kind: BackupRun["kind"]) => { try { await api("/v1/backup/run", { body: { kind } }); setMsg(B.started); } catch (e) { setMsg((e as Error).message); } };
+  const save = async () => {
+    try {
+      await api("/v1/backup/settings", { body: { value: form, ...(totp ? { totp } : {}) } });
+      setMsg(L.common.saved); setTotp(""); setKey(null); await load();
+    } catch (e) { setMsg((e as Error).message === "totp required" ? B.totpRequired : (e as Error).message); }
+  };
+  const keygen = async () => {
+    const k = await api<{ identity: string; recipient: string }>("/v1/backup/keygen", { body: {} });
+    setKey(k); setForm({ ...form, recipient: k.recipient });
+  };
+  return (
+    <Card title={B.title}>
+      <p className="muted small">{B.lead}</p>
+      <dl className="kv">
+        <dt>{B.daily}</dt><dd>{line("daily")} <span className="muted small">{B.copies(st.daily.length)}</span></dd>
+        <dt>{B.external}</dt><dd>{line("external")} <span className="muted small">{B.copies(st.external.length)}</span></dd>
+        <dt>{B.restore}</dt><dd>{line("restore_check")}</dd>
+      </dl>
+      <div className="row" style={{ marginTop: "var(--sp-3)" }}>
+        <button onClick={() => run("daily")} disabled={st.busy}>{B.runDaily}</button>
+        <button onClick={() => run("external")} disabled={st.busy}>{B.runExternal}</button>
+        <button onClick={() => run("restore_check")} disabled={st.busy}>{B.runRestore}</button>
+      </div>
+      <div className="account-form">
+        <label>{B.dailyTime}<input type="time" value={form.dailyTime} onChange={(e) => setForm({ ...form, dailyTime: e.target.value })} /></label>
+        <label>{B.weeklyDay}<select value={form.weeklyDay} onChange={(e) => setForm({ ...form, weeklyDay: Number(e.target.value) })}>{S.days.map((d, i) => <option key={d} value={i + 1}>{d}</option>)}</select></label>
+        <label className="wide">{B.folder}<input className="mono" value={form.externalDir} placeholder={B.folderPh} onChange={(e) => setForm({ ...form, externalDir: e.target.value.trim() })} /></label>
+        <label className="wide">{B.recipient}<input className="mono" value={form.recipient} onChange={(e) => setForm({ ...form, recipient: e.target.value.trim() })} /></label>
+        <div className="wide"><button type="button" onClick={keygen}>{B.keygen}</button></div>
+        {key && (
+          <div className="wide key-reveal" role="alert">
+            <strong>{B.keygenTitle}</strong>
+            <code className="mono">{key.identity}</code>
+            <button type="button" onClick={() => navigator.clipboard?.writeText(key.identity)}>{L.secrets.copy}</button>
+            <p className="small">{B.keygenHint}</p>
+            <p className="small muted">{B.keyUsed}</p>
+          </div>
+        )}
+        <label>{B.totp}<input inputMode="numeric" autoComplete="one-time-code" maxLength={6} value={totp} onChange={(e) => setTotp(e.target.value.replace(/\D/g, ""))} /></label>
+        <div className="wide"><button className="primary" onClick={save}>{L.common.save}</button></div>
+        <p className="wide muted small mono">{B.restoreHow}</p>
+      </div>
+      {msg && <p className="small" role="status">{msg}</p>}
+    </Card>
+  );
+}
+
 function TelegramSettings() {
   const L = useL();
   const S = L.settings;
@@ -145,7 +219,7 @@ export function SettingsPage({ me }: { me: Me }) {
     <>
       <PageHead title={L.settings.title} icon="settings" />
       <Appearance />
-      {me.role === "owner" ? <OwnerSettings /> : <p className="muted small">{L.settings.ownerOnly}</p>}
+      {me.role === "owner" ? <><OwnerSettings /><BackupSettingsCard /></> : <p className="muted small">{L.settings.ownerOnly}</p>}
       <TelegramSettings />
     </>
   );

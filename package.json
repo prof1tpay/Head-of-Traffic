@@ -12,7 +12,8 @@
     "test": "pnpm -r test",
     "migrate": "pnpm --filter @pfo/api migrate",
     "dev": "pnpm -r --parallel dev",
-    "start": "pnpm build && pnpm migrate && pnpm -r --parallel start"
+    "start": "pnpm build && pnpm migrate && pnpm -r --parallel start",
+    "doctor": "node scripts/doctor.mjs"
   },
   "devDependencies": {
     "@types/node": "22.10.2",

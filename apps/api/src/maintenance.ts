@@ -11,11 +11,13 @@ interface Log { error(obj: unknown, msg?: string): void; info(obj: unknown, msg?
  * - каждые 10 с: хосты, замолчавшие > 45 с → их устройства offline; устаревшие действия → failed;
  * - раз в час: партиции телеметрии на ближайшие дни;
  * - каждые 5 с: правила и runbook-и (M4);
+ * - раз в минуту: расписание бэкапов (ежедневная копия, внешняя зашифрованная, проверка восстановления);
  * - раз в 6 ч: ретенция журнала (30 дней / аудит 1 год), телеметрии (30 дней сырых → часовые агрегаты), инцидентов (30 дней).
  */
 export async function startMaintenance(
   db: pg.Pool, log: Log & { warn(obj: unknown, msg?: string): void }, dataDir: string,
   chief?: { scheduled(): Promise<unknown>; triageNew(): Promise<number> },
+  backups?: { tick(): Promise<unknown> },
 ) {
   const guard = (name: string, fn: () => Promise<unknown>) => async () => {
     try { await fn(); } catch (e) { log.error({ err: e }, `maintenance ${name} failed`); }
@@ -27,6 +29,7 @@ export async function startMaintenance(
     const tl = await db.query(`SELECT telemetry_retention() AS n`);
     const inc = await incidentRetention(db, dataDir);
     await db.query(`SELECT chief_retention()`);
+    await db.query(`DELETE FROM host_sample WHERE ts < now() - interval '30 days'`);
     log.info({ events: ev.rows[0].n, telemetryPartitions: tl.rows[0].n, incidents: inc }, "retention done");
   });
 
@@ -37,6 +40,9 @@ export async function startMaintenance(
   const tick = guard("rules", async () => { await rules.tick(); await chief?.triageNew(); });
   // Сводки Шефа по расписанию (раз в минуту проверяем, не пора ли).
   const summaries = guard("summaries", async () => { await chief?.scheduled(); });
-  const timers = [setInterval(sweep, 10_000), setInterval(tick, 5_000), setInterval(summaries, 60_000), setInterval(partitions, 3_600_000), setInterval(retention, 6 * 3_600_000)];
-  return () => { timers.forEach(clearInterval); rules.close(); };
+  // Бэкапы (M8): раз в минуту — не пора ли ежедневной/внешней копии или проверки восстановления. Долгие — не ждём.
+  const backup = () => { void guard("backup", async () => { await backups?.tick(); })(); };
+  const first = setTimeout(backup, 30_000); // после старта (Mac проснулся/перезагрузился) — догнать пропущенное
+  const timers = [setInterval(sweep, 10_000), setInterval(tick, 5_000), setInterval(summaries, 60_000), setInterval(backup, 60_000), setInterval(partitions, 3_600_000), setInterval(retention, 6 * 3_600_000)];
+  return () => { clearTimeout(first); timers.forEach(clearInterval); rules.close(); };
 }

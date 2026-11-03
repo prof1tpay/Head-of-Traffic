@@ -4,19 +4,23 @@ import { loadConfig, loadKeys } from "./config.js";
 import { Vault } from "./vault.js";
 import { startMaintenance } from "./maintenance.js";
 import { migrate, MIGRATIONS_DIR } from "./migrate.js";
+import path from "node:path";
+import { Backups } from "./backup.js";
 
 const cfg = loadConfig();
 const keys = await loadKeys(cfg);
 const vault = await Vault.create(keys.vaultKey);
 const db = new pg.Pool({ connectionString: cfg.DATABASE_URL });
 await migrate(db, MIGRATIONS_DIR);
+const backups = new Backups({ db, databaseUrl: cfg.DATABASE_URL, dir: cfg.BACKUP_DIR ?? path.join(cfg.DATA_DIR, "backups"), pgBin: cfg.PG_BIN,
+  log: { info: (o, m) => app.log.info(o as object, m), error: (o, m) => app.log.error(o as object, m) } });
 const app = buildApp({
   db, agentToken: cfg.AGENT_TOKEN, masterKey: keys.masterKey, gatePrivateKey: keys.gatePrivateKey, vault, secureCookie: cfg.SECURE_COOKIE === "1",
   dataDir: cfg.DATA_DIR, allowedOrigins: cfg.ALLOWED_ORIGINS.split(",").map((s) => s.trim()).filter(Boolean),
-  maxStreamsPerHost: cfg.MAX_STREAMS_PER_HOST, startTelegram: true, telegramApiRoot: cfg.TELEGRAM_API_ROOT,
+  maxStreamsPerHost: cfg.MAX_STREAMS_PER_HOST, startTelegram: true, telegramApiRoot: cfg.TELEGRAM_API_ROOT, backups,
 });
 
-const stopMaintenance = await startMaintenance(db, app.log, cfg.DATA_DIR, app.pfo.chief);
+const stopMaintenance = await startMaintenance(db, app.log, cfg.DATA_DIR, app.pfo.chief, backups);
 
 const shutdown = async () => {
   stopMaintenance();

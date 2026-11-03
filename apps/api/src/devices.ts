@@ -88,6 +88,14 @@ export async function processHeartbeat(pool: pg.Pool, hb: Heartbeat) {
     if (h.rows[0]?.inserted) await appendEvent(client, { actor, type: "host.registered", payload: { id: hb.hostId, name: hb.hostName } });
     else if (h.rows[0]?.was_silent) await appendEvent(client, { actor, type: "host.back", payload: { id: hb.hostId } });
     if (!hb.adbOk) await appendEvent(client, { actor, type: "host.adb_unavailable", payload: { id: hb.hostId } });
+    // Память агента — раз в 5 минут (приёмка «72 часа без утечек»).
+    if (hb.agent) {
+      await client.query(
+        `INSERT INTO host_sample(host_id, rss_mb, heap_mb, uptime_s) SELECT $1,$2,$3,$4
+          WHERE NOT EXISTS (SELECT 1 FROM host_sample WHERE host_id=$1 AND ts > now() - interval '5 minutes')`,
+        [hb.hostId, hb.agent.rssMb, hb.agent.heapMb, hb.agent.uptimeS],
+      );
+    }
 
     const serials = hb.devices.map((d) => d.serial);
     const { rows: known } = await client.query<DeviceRow>(

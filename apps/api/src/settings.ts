@@ -42,6 +42,28 @@ export const ChiefSettings = z.object({
 export type ChiefSettings = z.infer<typeof ChiefSettings>;
 
 /**
+ * Бэкапы (Blueprint F, M8): ежедневный pg_dump на этом Mac (хранить 14), еженедельная зашифрованная (age) копия
+ * во внешнюю папку (диск, iCloud Drive, Google Drive), проверка восстановления раз в 30 дней. Включено по умолчанию.
+ * Для внешней копии здесь только ПУБЛИЧНЫЙ ключ получателя (age1…): расшифровать копию на этом Mac нельзя — ключ не рядом с копией.
+ */
+export const BackupSettings = z.object({
+  enabled: z.boolean().default(true),
+  /** Время ежедневной копии по часам хоста, HH:MM. Mac спал — копия делается при первой возможности. */
+  dailyTime: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/).default("03:30"),
+  keepDaily: z.number().int().min(1).max(60).default(14),
+  externalEnabled: z.boolean().default(true),
+  /** Абсолютный путь к папке внешней копии; пусто — не настроено (будет инцидент «не настроена»). */
+  externalDir: z.string().max(500).refine((s) => s === "" || s.startsWith("/"), "absolute path required").default(""),
+  /** Публичный ключ age (X25519). Секретный ключ хранит владелец вне этого Mac. */
+  recipient: z.string().regex(/^(age1[02-9ac-hj-np-z]{58})?$/, "age1… public key expected").default(""),
+  /** День недели внешней копии: 1 = понедельник … 7 = воскресенье. */
+  weeklyDay: z.number().int().min(1).max(7).default(7),
+  keepExternal: z.number().int().min(1).max(52).default(8),
+  restoreCheckDays: z.number().int().min(7).max(90).default(30),
+});
+export type BackupSettings = z.infer<typeof BackupSettings>;
+
+/**
  * По умолчанию (Hypothesis, правится в настройках): DeepSeek V4 через OpenAI-совместимый API.
  * Цены — осторожные (Flash — верхняя граница из Blueprint, Pro — прайс), чтобы бюджет останавливал раньше, а не позже.
  */
@@ -60,11 +82,12 @@ export const DEFAULTS = {
     timeoutMs: 60_000,
   } satisfies LlmSettings,
   chief: { summaryTime: "09:00", weeklyReport: true, weeklyDay: 1, autoTriage: true, triageMinSeverity: "medium", triageMaxPerHour: 6 } satisfies ChiefSettings,
+  backup: BackupSettings.parse({}) as BackupSettings,
 };
 
 type Key = keyof typeof DEFAULTS;
-interface Types { llm: LlmSettings; chief: ChiefSettings }
-const SCHEMA = { llm: LlmSettings, chief: ChiefSettings } as const;
+interface Types { llm: LlmSettings; chief: ChiefSettings; backup: BackupSettings }
+const SCHEMA = { llm: LlmSettings, chief: ChiefSettings, backup: BackupSettings } as const;
 
 export async function getSetting<K extends Key>(db: pg.Pool | pg.PoolClient, key: K): Promise<Types[K]> {
   const { rows } = await db.query(`SELECT value FROM setting WHERE key=$1`, [key]);

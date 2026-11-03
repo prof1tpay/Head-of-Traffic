@@ -91,6 +91,10 @@ await page.getByText("задан, обновлён").first().waitFor();
 await page.getByLabel("API (OpenAI-совместимый)").fill(`http://127.0.0.1:${llmPort}`);
 await page.getByRole("button", { name: "Сохранить" }).nth(4).click();
 await page.getByText("Сохранено").waitFor();
+// Бэкапы (M8): копия по кнопке, статус «удачно» появляется сам
+await page.getByRole("button", { name: "Копия сейчас", exact: true }).click();
+await page.getByText(/удачно/).first().waitFor({ timeout: 30000 });
+log("UI: «Настройки → Бэкапы → Копия сейчас» — удачно");
 
 // Сфера: обзор → клик по сфере → чат → «думает» во время запроса → предложение
 await page.goto(`${B}#/overview`);

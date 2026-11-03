@@ -17,6 +17,7 @@
     "@fastify/websocket": "11.3.6",
     "@node-rs/argon2": "2.0.2",
     "@pfo/shared": "workspace:*",
+    "age-encryption": "0.3.1",
     "fastify": "5.1.0",
     "grammy": "1.46.0",
     "libsodium-wrappers": "0.8.4",

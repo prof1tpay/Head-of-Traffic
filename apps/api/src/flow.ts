@@ -175,3 +175,25 @@ export async function flowStats(db: pg.Pool, hours: number) {
     lastActivity: lastAt[0] ?? {},
   };
 }
+
+/**
+ * Память агента за период (приёмка M8 «72 часа без утечек памяти агента»): наклон RSS в МБ/сутки по линейной регрессии,
+ * максимум, сколько раз агент перезапускался (uptime уменьшился) и сколько часов покрыто замерами.
+ */
+export async function agentMemory(db: pg.Pool, hours: number) {
+  const { rows } = await db.query(
+    `WITH s AS (
+       SELECT host_id, ts, rss_mb, heap_mb, uptime_s, lag(uptime_s) OVER (PARTITION BY host_id ORDER BY ts) AS prev_up
+         FROM host_sample WHERE ts > now() - make_interval(hours => $1))
+     SELECT host_id, count(*)::int AS samples, min(ts) AS "from", max(ts) AS "to",
+            round((extract(epoch FROM max(ts) - min(ts)) / 3600)::numeric, 1)::float AS covered_hours,
+            round(max(rss_mb)::numeric, 1)::float AS rss_max,
+            round((array_agg(rss_mb ORDER BY ts))[1]::numeric, 1)::float AS rss_first,
+            round((array_agg(rss_mb ORDER BY ts DESC))[1]::numeric, 1)::float AS rss_last,
+            round(coalesce(regr_slope(rss_mb, extract(epoch FROM ts) / 86400), 0)::numeric, 2)::float AS mb_per_day,
+            count(*) FILTER (WHERE prev_up IS NOT NULL AND uptime_s < prev_up)::int AS restarts
+       FROM s GROUP BY host_id ORDER BY host_id`,
+    [hours],
+  );
+  return rows;
+}

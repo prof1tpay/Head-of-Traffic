@@ -95,6 +95,8 @@ let timer: NodeJS.Timeout | undefined;
 
 async function beat() {
   const hb = await buildHeartbeat({ hostId: HOST_ID, hostName: os.hostname(), os: process.platform, agentVersion: VERSION }, () => listDevices(ADB), collector);
+  const mem = process.memoryUsage();
+  hb.agent = { rssMb: Math.round(mem.rss / 104_857.6) / 10, heapMb: Math.round(mem.heapUsed / 104_857.6) / 10, uptimeS: Math.floor(process.uptime()) };
   try {
     const res = await fetch(`${API}/v1/agent/heartbeat`, {
       method: "POST",

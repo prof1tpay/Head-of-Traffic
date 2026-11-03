@@ -17,6 +17,8 @@ jobs:
       - uses: actions/setup-node@v4
         with: { node-version: 22, cache: pnpm }
       - run: pnpm install --frozen-lockfile
+      # pg_dump/pg_restore — тесты бэкапов (M8); age — проверка, что внешнюю копию расшифровывает обычный age CLI
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq postgresql-client age
       - run: pnpm --filter @pfo/shared build
       - run: pnpm typecheck
       - run: pnpm test

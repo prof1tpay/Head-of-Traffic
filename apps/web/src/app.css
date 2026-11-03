@@ -389,6 +389,9 @@ a.ref:hover { text-decoration: underline; }
 .key-row { align-items: center; }
 .key-name { min-width: 220px; }
 .link-code code { background: var(--bg-sunken); border: 1px solid var(--primary); border-radius: var(--r-sm); padding: 2px 8px; font-size: var(--fs-lg); }
+.key-reveal { display: grid; gap: var(--sp-2); padding: var(--sp-3); border: 1px solid var(--warn); border-radius: var(--r-md); background: color-mix(in srgb, var(--warn) 8%, transparent); }
+.key-reveal code { word-break: break-all; user-select: all; background: var(--bg-sunken); padding: 6px 8px; border-radius: var(--r-sm); }
+.key-reveal button { justify-self: start; }
 .tg-chat { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
 .toggles { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .analysis { border-bottom: 1px solid var(--line); padding-bottom: 8px; margin-bottom: 8px; }

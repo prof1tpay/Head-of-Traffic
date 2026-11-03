@@ -22,6 +22,9 @@ const Env = z.object({
   ALLOWED_ORIGINS: z.preprocess((v) => (v === "" ? undefined : v), z.string().default("http://127.0.0.1:7301,http://localhost:7301")),
   // Только для проверок: другой адрес Telegram Bot API (фейковый сервер). В работе не задаётся.
   TELEGRAM_API_ROOT: opt(z.string().url()),
+  // Бэкапы (M8): папка ежедневных копий и папка с pg_dump/pg_restore (Homebrew postgresql@16 не в PATH launchd).
+  BACKUP_DIR: opt(z.string().min(1)),
+  PG_BIN: opt(z.string().min(1)),
   MAX_STREAMS_PER_HOST: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().min(1).max(32).default(4)),
 });
 

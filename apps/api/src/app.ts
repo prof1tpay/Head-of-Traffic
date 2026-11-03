@@ -22,7 +22,9 @@ import { Chief } from "./chief.js";
 import { ModelRouter, readSystemSecret } from "./llm.js";
 import { getSetting, putSetting } from "./settings.js";
 import { TelegramService } from "./telegram.js";
-import { flowStats, pulse, search, traces } from "./flow.js";
+import { agentMemory, flowStats, pulse, search, traces } from "./flow.js";
+import { Backups, generateBackupKey } from "./backup.js";
+import { BackupSettings } from "./settings.js";
 import type { Switch } from "./emergency.js";
 import { AgentHub, ScreenHub, type ResultEvent } from "./hub.js";
 import { checkTotp, createUser, login, logout, revokeAllSessions, userFromToken, type User } from "./auth.js";
@@ -93,6 +95,8 @@ export interface AppOptions {
   telegramApiRoot?: string;
   /** Запускать ли бота при старте, если токен есть в хранилище. */
   startTelegram?: boolean;
+  /** Бэкапы (M8). Без них маршруты /v1/backup отвечают 503. */
+  backups?: Backups;
 }
 
 export const DEFAULT_ORIGINS = ["http://127.0.0.1:7301", "http://localhost:7301"];
@@ -641,6 +645,39 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     return r.ok ? { ok: true } : reply.code(400).send({ error: r.reason });
   });
 
+  // ---- бэкапы (M8) ----
+  const backups = opts.backups;
+  app.get("/v1/backup", { preHandler: requireOwner }, async (_req, reply) => (backups ? backups.status() : reply.code(503).send({ error: "backups not configured" })));
+  const RunBackup = z.object({ kind: z.enum(["daily", "external", "restore_check"]) });
+  app.post("/v1/backup/run", { preHandler: requireOwner }, async (req, reply) => {
+    if (!backups) return reply.code(503).send({ error: "backups not configured" });
+    const b = RunBackup.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "bad request" });
+    await appendEvent(db, { actor: `${req.user!.role}:${req.user!.id}`, type: "backup.requested", payload: { kind: b.data.kind }, audit: true });
+    // Долго (секунды–минуты): запускаем в фоне, интерфейс смотрит статус.
+    const job = b.data.kind === "daily" ? backups.daily("manual") : b.data.kind === "external" ? backups.external("manual") : backups.restoreCheck("manual");
+    void job.catch((e) => app.log.error({ err: e }, "backup run failed"));
+    return reply.code(202).send({ started: true });
+  });
+  // Папка и ключ внешней копии решают, кто сможет прочитать бэкап, — меняются только со свежим кодом TOTP.
+  const PutBackup = z.object({ value: BackupSettings, totp: z.string().max(6).optional() });
+  app.post("/v1/backup/settings", { preHandler: requireOwner }, async (req, reply) => {
+    const b = PutBackup.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: b.error.issues[0]?.message ?? "bad request" });
+    const u = req.user!;
+    const cur = await getSetting(db, "backup");
+    const sensitive = cur.externalDir !== b.data.value.externalDir || cur.recipient !== b.data.value.recipient || (cur.externalEnabled && !b.data.value.externalEnabled) || (cur.enabled && !b.data.value.enabled);
+    if (sensitive && !(b.data.totp && await checkTotp(db, opts.masterKey, u.id, b.data.totp))) return reply.code(403).send({ error: "totp required" });
+    const r = await putSetting(db, "backup", b.data.value, u);
+    return r.ok ? { ok: true } : reply.code(400).send({ error: r.reason });
+  });
+  // Новая пара ключей age: секретный ключ показывается один раз и нигде не сохраняется (ни в базе, ни в журнале).
+  app.post("/v1/backup/keygen", { preHandler: requireOwner }, async (req) => {
+    const k = await generateBackupKey();
+    await appendEvent(db, { actor: `${req.user!.role}:${req.user!.id}`, type: "backup.key_generated", payload: { recipient: k.recipient }, audit: true });
+    return k;
+  });
+
   // ---- Telegram ----
   app.post("/v1/telegram/link-code", { preHandler: requireUser }, async (req) => telegram.linkCode(req.user!));
   app.get("/v1/telegram/chats", { preHandler: requireUser }, async (req) => {
@@ -683,6 +720,12 @@ export function buildApp(opts: AppOptions): FastifyInstance {
       [minutes],
     );
     return { minutes, targetMs: 300, byPath: rows };
+  });
+
+  // ---- память агента (приёмка M8: 72 часа без утечек) ----
+  app.get("/v1/metrics/agent-memory", { preHandler: requireUser }, async (req) => {
+    const hours = Math.min(720, Math.max(1, Number((req.query as { hours?: string }).hours ?? 72) || 72));
+    return { hours, hosts: await agentMemory(db, hours) };
   });
 
   // ---- WebSocket: агент и экран (M3) ----

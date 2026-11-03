@@ -69,6 +69,12 @@ export const HeartbeatSchema = z.object({
   /** false — adb на хосте не ответил: мы не знаем, что с устройствами, и так и показываем. */
   adbOk: z.boolean().default(true),
   devices: z.array(DeviceReportSchema).max(1000),
+  /** Память и время работы самого агента — для приёмки «72 часа без утечек» (M8). */
+  agent: z.object({
+    rssMb: z.number().min(0).max(1_000_000),
+    heapMb: z.number().min(0).max(1_000_000),
+    uptimeS: z.number().int().min(0).max(10 * 365 * 86_400),
+  }).optional(),
 });
 export type Heartbeat = z.infer<typeof HeartbeatSchema>;
 
