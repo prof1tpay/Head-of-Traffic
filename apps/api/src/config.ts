@@ -20,6 +20,8 @@ const Env = z.object({
   DATA_DIR: z.preprocess((v) => (v === "" ? undefined : v), z.string().default(process.platform === "darwin" ? path.join(os.homedir(), "Library/Application Support/PhoneFarmOS/data") : path.resolve("data"))),
   // Откуда браузеру можно открыть WebSocket экрана.
   ALLOWED_ORIGINS: z.preprocess((v) => (v === "" ? undefined : v), z.string().default("http://127.0.0.1:7301,http://localhost:7301")),
+  // Только для проверок: другой адрес Telegram Bot API (фейковый сервер). В работе не задаётся.
+  TELEGRAM_API_ROOT: opt(z.string().url()),
   MAX_STREAMS_PER_HOST: z.preprocess((v) => (v === "" ? undefined : v), z.coerce.number().int().min(1).max(32).default(4)),
 });
 

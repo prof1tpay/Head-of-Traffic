@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { createReadStream, createWriteStream } from "node:fs";
 import { mkdir, rename, stat, unlink } from "node:fs/promises";
 import path from "node:path";
@@ -18,6 +18,11 @@ import {
   listAccounts, listSims, listSystemSecrets, PLATFORMS, putSecret, revealSecret, SecretInput, SimInput, SimPatch, updateAccount, updateSim,
 } from "./accounts.js";
 import type { Vault } from "./vault.js";
+import { Chief } from "./chief.js";
+import { ModelRouter, readSystemSecret } from "./llm.js";
+import { getSetting, putSetting } from "./settings.js";
+import { TelegramService } from "./telegram.js";
+import type { Switch } from "./emergency.js";
 import { AgentHub, ScreenHub, type ResultEvent } from "./hub.js";
 import { checkTotp, createUser, login, logout, revokeAllSessions, userFromToken, type User } from "./auth.js";
 import { ACTOR_JOIN_SQL, ACTOR_NAME_SQL, appendEvent } from "./events.js";
@@ -81,11 +86,20 @@ export interface AppOptions {
   vault?: Vault;
   /** Куда писать лог (тесты проверяют, что секретов в нём нет). */
   logStream?: NodeJS.WritableStream;
+  /** HTTP-клиент для LLM (тесты подставляют фейковый провайдер). */
+  llmFetch?: typeof fetch;
+  /** Адрес Bot API (тесты — фейковый Telegram). */
+  telegramApiRoot?: string;
+  /** Запускать ли бота при старте, если токен есть в хранилище. */
+  startTelegram?: boolean;
 }
 
 export const DEFAULT_ORIGINS = ["http://127.0.0.1:7301", "http://localhost:7301"];
 
-declare module "fastify" { interface FastifyRequest { user?: User; hostId?: string } }
+declare module "fastify" {
+  interface FastifyRequest { user?: User; hostId?: string }
+  interface FastifyInstance { pfo: { chief: Chief; telegram: TelegramService; router: ModelRouter } }
+}
 
 function tokenOk(header: string | undefined, expected: string): boolean {
   if (!header?.startsWith("Bearer ")) return false;
@@ -111,6 +125,25 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("onClose", async () => { screens.closeAll(); agents.close(); });
   const dataDir = opts.dataDir ?? path.resolve("data");
   const origins = new Set(opts.allowedOrigins ?? DEFAULT_ORIGINS);
+  const uiBase = [...origins][0] ?? "http://127.0.0.1:7301";
+
+  // Побочные эффекты аварийной остановки — одинаково из UI и из Telegram.
+  const applyEmergency = (name: Switch, active: boolean) => {
+    if (active && (name === "all" || name === "streams")) screens.closeAll("аварийная остановка");
+    if (name === "all") agents.broadcast({ t: "halt", on: active });
+  };
+  const router = new ModelRouter(db, opts.vault, opts.llmFetch ?? fetch);
+  const chief = new Chief(db, router);
+  const telegram = new TelegramService({ db, chief, onEmergency: applyEmergency, uiBase, apiRoot: opts.telegramApiRoot, log: app.log });
+  app.decorate("pfo", { chief, telegram, router });
+  const startTelegram = async () => {
+    if (!opts.vault) return;
+    const token = await readSystemSecret(db, opts.vault, "telegram:bot");
+    if (!token) { await telegram.stop(); return; }
+    await telegram.start(token).catch((e) => app.log.error({ err: e }, "telegram start failed"));
+  };
+  if (opts.startTelegram) app.addHook("onReady", async () => { void startTelegram(); });
+  app.addHook("onClose", async () => { await telegram.stop(); });
 
   // CSRF: изменяющие запросы принимаем только как JSON — обычная HTML-форма с чужого сайта так не умеет. Плюс SameSite=Strict.
   // Исключение — загрузка APK: бинарное тело, но с собственным заголовком, который чужой сайт без CORS не пришлёт.
@@ -424,8 +457,7 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!b.success) return reply.code(400).send({ error: "bad request" });
     const r = await setSwitch(db, b.data.name, b.data.active, req.user!, b.data.reason);
     if (!r.ok) return reply.code(r.code).send({ error: r.reason });
-    if (r.changed && b.data.active && (b.data.name === "all" || b.data.name === "streams")) screens.closeAll("аварийная остановка");
-    if (r.changed && b.data.name === "all") agents.broadcast({ t: "halt", on: b.data.active });
+    if (r.changed) applyEmergency(b.data.name, b.data.active);
     return { ok: true, switches: await listSwitches(db) };
   });
 
@@ -497,7 +529,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     if (!vault) return noVault(reply);
     const b = SecretInput.safeParse(req.body);
     if (!b.success) return reply.code(400).send({ error: "bad request" }); // без текста ошибки: в нём могло бы быть значение
-    return sendR(reply, await putSecret(db, vault, b.data, req.user!));
+    const r = await putSecret(db, vault, b.data, req.user!);
+    if (r.ok && b.data.ownerType === "system" && b.data.ownerId === "telegram:bot") void startTelegram(); // новый токен — перезапуск бота
+    return sendR(reply, r);
   });
   app.get("/v1/secrets/system", { preHandler: requireOwner }, async () => ({ secrets: await listSystemSecrets(db) }));
   app.post("/v1/secrets/:id/reveal", { preHandler: requireUser }, async (req, reply) => {
@@ -515,6 +549,106 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const id = idParam(req);
     if (!id) return reply.code(400).send({ error: "bad id" });
     return sendR(reply, await deleteSecret(db, id, req.user!));
+  });
+
+  // ---- Шеф (M6) ----
+  const ChatBody = z.object({ text: z.string().trim().min(1).max(2000) });
+  const NoteBody = z.object({ text: z.string().trim().min(1).max(1000), deviceId: Uuid.nullable().default(null) });
+  app.get("/v1/chief/status", { preHandler: requireUser }, async () => {
+    const st = await router.status();
+    const summary = (await db.query(`SELECT id, ts, text, ai, facts->>'period' AS period FROM advice WHERE kind='summary' ORDER BY ts DESC LIMIT 1`)).rows[0] ?? null;
+    const calls = (await db.query(`SELECT task, model, status, cost_usd::float AS cost, ts FROM llm_call ORDER BY ts DESC LIMIT 10`)).rows;
+    return { ...st, summary, calls };
+  });
+  app.post("/v1/chief/chat", { preHandler: requireUser }, async (req, reply) => {
+    const b = ChatBody.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "bad request" });
+    return chief.chat(b.data.text, req.user!, "ui", `ui:${req.user!.id}`);
+  });
+  app.get("/v1/chief/history", { preHandler: requireUser }, async (req) => {
+    const { rows } = await db.query(
+      `SELECT m.id, m.role, m.text, m.ts, a.evidence_refs AS refs, a.proposed_actions AS proposals, a.unsupported, a.cost_usd::float AS cost
+         FROM chat_message m LEFT JOIN advice a ON a.id = m.advice_id WHERE m.thread=$1 ORDER BY m.id DESC LIMIT 60`,
+      [`ui:${req.user!.id}`],
+    );
+    return { messages: rows.reverse() };
+  });
+  app.post("/v1/chief/summary", { preHandler: requireUser }, async (req) => {
+    const period = (req.body as { period?: string })?.period === "week" ? "week" : "day";
+    return chief.summary(period);
+  });
+  app.post("/v1/incidents/:id/analyze", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    return chief.analyzeIncident(id, req.user!);
+  });
+  app.get("/v1/incidents/:id/advice", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    const { rows } = await db.query(`SELECT id, ts, text, evidence_refs AS refs, proposed_actions AS proposals, unsupported, model, cost_usd::float AS cost FROM advice WHERE incident_id=$1 ORDER BY ts DESC`, [id]);
+    return { advice: rows };
+  });
+  app.get("/v1/chief/notes", { preHandler: requireUser }, async () => ({
+    notes: (await db.query(`SELECT n.id, n.text, n.device_id, d.name AS device_name, n.created_at FROM chief_note n LEFT JOIN device d ON d.id=n.device_id ORDER BY n.created_at DESC`)).rows,
+  }));
+  app.post("/v1/chief/notes", { preHandler: requireUser }, async (req, reply) => {
+    const b = NoteBody.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "bad request" });
+    const id = randomUUID();
+    await db.query(`INSERT INTO chief_note(id, device_id, text, created_by) VALUES ($1,$2,$3,$4)`, [id, b.data.deviceId, b.data.text, req.user!.id]);
+    await appendEvent(db, { actor: `${req.user!.role}:${req.user!.id}`, type: "chief.note_added", payload: { noteId: id, device: b.data.deviceId ?? undefined }, audit: true });
+    return { ok: true, id };
+  });
+  app.post("/v1/chief/notes/:id/delete", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    await db.query(`DELETE FROM chief_note WHERE id=$1`, [id]);
+    return { ok: true };
+  });
+
+  // ---- настройки (Owner) ----
+  const KEY_NAMES = ["llm:deepseek", "llm:deepseek:backup", "llm:fallback", "telegram:bot"];
+  app.get("/v1/settings", { preHandler: requireOwner }, async () => {
+    const present = (await db.query(`SELECT owner_id, updated_at FROM secret WHERE owner_type='system' AND owner_id = ANY($1)`, [KEY_NAMES])).rows;
+    return {
+      llm: await getSetting(db, "llm"), chief: await getSetting(db, "chief"),
+      keys: KEY_NAMES.map((k) => ({ name: k, set: present.some((p) => p.owner_id === k), updatedAt: present.find((p) => p.owner_id === k)?.updated_at ?? null })),
+      telegram: { running: telegram.running },
+    };
+  });
+  app.post("/v1/settings/:key", { preHandler: requireOwner }, async (req, reply) => {
+    const key = (req.params as { key: string }).key;
+    if (key !== "llm" && key !== "chief") return reply.code(404).send({ error: "unknown setting" });
+    const r = await putSetting(db, key, req.body, req.user!);
+    return r.ok ? { ok: true } : reply.code(400).send({ error: r.reason });
+  });
+
+  // ---- Telegram ----
+  app.post("/v1/telegram/link-code", { preHandler: requireUser }, async (req) => telegram.linkCode(req.user!));
+  app.get("/v1/telegram/chats", { preHandler: requireUser }, async (req) => {
+    const u = req.user!;
+    const { rows } = await db.query(
+      `SELECT t.chat_id::text AS chat_id, t.title, t.alerts, t.linked_at, u.username FROM telegram_chat t JOIN app_user u ON u.id=t.user_id
+        WHERE $1 OR t.user_id=$2 ORDER BY t.linked_at DESC`, [u.role === "owner", u.id],
+    );
+    return { chats: rows, running: telegram.running };
+  });
+  app.post("/v1/telegram/chats/:chatId/delete", { preHandler: requireUser }, async (req, reply) => {
+    const chatId = (req.params as { chatId: string }).chatId;
+    if (!/^-?\d{1,20}$/.test(chatId)) return reply.code(400).send({ error: "bad chat" });
+    const u = req.user!;
+    const r = await db.query(`DELETE FROM telegram_chat WHERE chat_id=$1 AND ($2 OR user_id=$3)`, [chatId, u.role === "owner", u.id]);
+    if (!r.rowCount) return reply.code(404).send({ error: "not found" });
+    await appendEvent(db, { actor: `${u.role}:${u.id}`, type: "telegram.unlinked", payload: { chat: chatId }, audit: true });
+    return { ok: true };
+  });
+  app.post("/v1/telegram/chats/:chatId/alerts", { preHandler: requireUser }, async (req, reply) => {
+    const chatId = (req.params as { chatId: string }).chatId;
+    const b = z.record(z.boolean()).safeParse(req.body);
+    if (!/^-?\d{1,20}$/.test(chatId) || !b.success) return reply.code(400).send({ error: "bad request" });
+    const u = req.user!;
+    const r = await db.query(`UPDATE telegram_chat SET alerts = alerts || $4::jsonb WHERE chat_id=$1 AND ($2 OR user_id=$3)`, [chatId, u.role === "owner", u.id, JSON.stringify(b.data)]);
+    return r.rowCount ? { ok: true } : reply.code(404).send({ error: "not found" });
   });
 
   // ---- замер задержки ввода (критерий M3: ≤ 300 мс) ----

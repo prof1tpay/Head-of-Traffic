@@ -13,7 +13,7 @@ interface Log { error(obj: unknown, msg?: string): void; info(obj: unknown, msg?
  * - каждые 5 с: правила и runbook-и (M4);
  * - раз в 6 ч: ретенция журнала (30 дней / аудит 1 год), телеметрии (30 дней сырых → часовые агрегаты), инцидентов (30 дней).
  */
-export async function startMaintenance(db: pg.Pool, log: Log & { warn(obj: unknown, msg?: string): void }, dataDir: string) {
+export async function startMaintenance(db: pg.Pool, log: Log & { warn(obj: unknown, msg?: string): void }, dataDir: string, chief?: { scheduled(): Promise<unknown> }) {
   const guard = (name: string, fn: () => Promise<unknown>) => async () => {
     try { await fn(); } catch (e) { log.error({ err: e }, `maintenance ${name} failed`); }
   };
@@ -23,6 +23,7 @@ export async function startMaintenance(db: pg.Pool, log: Log & { warn(obj: unkno
     const ev = await db.query(`SELECT run_retention() AS n`);
     const tl = await db.query(`SELECT telemetry_retention() AS n`);
     const inc = await incidentRetention(db, dataDir);
+    await db.query(`SELECT chief_retention()`);
     log.info({ events: ev.rows[0].n, telemetryPartitions: tl.rows[0].n, incidents: inc }, "retention done");
   });
 
@@ -30,6 +31,8 @@ export async function startMaintenance(db: pg.Pool, log: Log & { warn(obj: unkno
   await retention();
   const rules = new RuleEngine(db, log);
   const tick = guard("rules", () => rules.tick());
-  const timers = [setInterval(sweep, 10_000), setInterval(tick, 5_000), setInterval(partitions, 3_600_000), setInterval(retention, 6 * 3_600_000)];
+  // Сводки Шефа по расписанию (раз в минуту проверяем, не пора ли).
+  const summaries = guard("summaries", async () => { await chief?.scheduled(); });
+  const timers = [setInterval(sweep, 10_000), setInterval(tick, 5_000), setInterval(summaries, 60_000), setInterval(partitions, 3_600_000), setInterval(retention, 6 * 3_600_000)];
   return () => { timers.forEach(clearInterval); rules.close(); };
 }

@@ -18,3 +18,12 @@ describe("screen client helpers", () => {
     expect(gesture({ x: 1, y: 1, t: 0 }, { x: 1, y: 1, t: 2000 }, f).kind).toBe("swipe"); // долгое нажатие = свайп на месте
   });
 });
+
+import { gateReason } from "../src/pages/Chief";
+describe("gate reasons in Russian", () => {
+  it("translates common refusals", () => {
+    expect(gateReason("chief is not allowed to perform factory_reset")).toBe("Шеф не может выполнять factory_reset — запрещено политикой");
+    expect(gateReason("rate limit: reboot ≤ 2/h on abc")).toBe("лимит: reboot не чаще 2 раз в час");
+    expect(gateReason("invalid action")).toBe("такого действия нет в белом списке");
+  });
+});

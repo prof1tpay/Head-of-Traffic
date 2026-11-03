@@ -9,6 +9,8 @@ import { EventsPage } from "./pages/Events";
 import { IncidentPage, IncidentsPage } from "./pages/Incidents";
 import { AccountsPage } from "./pages/Accounts";
 import { SimsPage } from "./pages/Sims";
+import { ChiefPage } from "./pages/Chief";
+import { SettingsPage } from "./pages/Settings";
 import { EmergencyBanner, EmergencyButton, useSwitches } from "./Emergency";
 import "./tokens.css";
 import "./app.css";
@@ -60,6 +62,7 @@ function Login({ onDone }: { onDone: (u: Me) => void }) {
 }
 
 const NAV = [
+  ["chief", "Шеф"],
   ["devices", "Устройства"],
   ["incidents", "Инциденты"],
   ["accounts", "Аккаунты"],
@@ -67,6 +70,7 @@ const NAV = [
   ["approvals", "Подтверждения"],
   ["apks", "APK"],
   ["events", "Журнал"],
+  ["settings", "Настройки"],
 ] as const;
 
 function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
@@ -89,6 +93,8 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
     : route[0] === "incidents" ? <IncidentsPage />
     : head === "accounts" ? <AccountsPage me={me} />
     : route[0] === "sims" ? <SimsPage me={me} />
+    : route[0] === "chief" ? <ChiefPage />
+    : route[0] === "settings" ? <SettingsPage me={me} />
     : route[0] === "approvals" ? <ApprovalsPage me={me} />
     : route[0] === "apks" ? <ApksPage />
     : route[0] === "events" ? <EventsPage />

@@ -1,5 +1,40 @@
 import { useEffect, useState } from "react";
 import { ACTION_LABEL, ago, api, RUNBOOK_LABEL, SEVERITY_LABEL, SEVERITY_TONE, type IncidentRow } from "../api";
+import { Proposals, WithRefs, type Proposal, type Ref } from "./Chief";
+
+interface Advice { id: string; ts: string; text: string; refs: Ref[]; proposals: Proposal[]; unsupported: boolean; model: string; cost: number }
+
+/** Разбор инцидента Шефом по запросу: гипотеза причины со ссылками и предложения (их решает Gate). */
+function ChiefAnalysis({ id }: { id: string }) {
+  const [list, setList] = useState<Advice[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState("");
+  const load = () => api<{ advice: Advice[] }>(`/v1/incidents/${id}/advice`).then((r) => setList(r.advice)).catch(() => {});
+  useEffect(() => { void load(); }, [id]);
+  const run = async () => {
+    setBusy(true); setMsg("");
+    try {
+      const r = await api<{ unavailable?: string; text: string }>(`/v1/incidents/${id}/analyze`, { body: {} });
+      if (r.unavailable) setMsg(r.text);
+      await load();
+    } catch (e) { setMsg((e as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <section className="card">
+      <h2>Разбор Шефа</h2>
+      {list.map((a) => (
+        <div key={a.id} className="analysis">
+          <p className="bubble-text"><WithRefs text={a.text} refs={a.refs} /></p>
+          <Proposals list={a.proposals} />
+          {a.unsupported && <p className="warn-text small">⚠ Без ссылок на данные — проверьте сами.</p>}
+          <p className="muted small">{ago(a.ts)} · {a.model} · ${a.cost.toFixed(4)}</p>
+        </div>
+      ))}
+      <button onClick={run} disabled={busy}>{busy ? "Шеф разбирает…" : list.length ? "Разобрать ещё раз" : "Разобрать с Шефом"}</button>
+      {msg && <p className="small">{msg}</p>}
+    </section>
+  );
+}
 
 const RUN_STATUS: Record<string, string> = { running: "идёт", succeeded: "помогло", escalated: "не помогло → инцидент", cancelled: "отменён" };
 const ACTION_STATUS: Record<string, string> = { queued: "в очереди", sent: "отправлено", done: "выполнено", failed: "не выполнено", denied: "отклонено", awaiting_approval: "ждёт подтверждения", rejected: "отклонено человеком" };
@@ -121,6 +156,8 @@ export function IncidentPage({ id }: { id: string }) {
           ))}
         </section>
       )}
+
+      <ChiefAnalysis id={id} />
 
       {inc.dossier.denied && (
         <section className="card"><h2>Отказ Gate</h2><p>Запросил {inc.dossier.denied.actorName ?? `${inc.dossier.denied.actor.kind}:${inc.dossier.denied.actor.id}`}. Причина: {inc.dossier.denied.reason}</p></section>
