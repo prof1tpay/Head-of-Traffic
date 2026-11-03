@@ -5,8 +5,8 @@ import os from "node:os";
 import path from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
-import { SCRCPY_SERVER_SHA256, SCRCPY_VERSION } from "@pfo/shared";
-import { adbExec, listDevices } from "./adb.js";
+import { SCRCPY_SERVER_SHA256, SCRCPY_VERSION, type HeartbeatResponse } from "@pfo/shared";
+import { adbExec, adbExecBuffer, listDevices } from "./adb.js";
 import { buildHeartbeat } from "./beat.js";
 import { Control } from "./control.js";
 import { Executor } from "./executor.js";
@@ -76,7 +76,17 @@ const streams = new Streams({
   onError: (sid, reason) => control.send({ t: "stream_error", sid, reason }),
   log,
 });
-const executor = new Executor({ exec, session: (s) => streams.session(s), fetchApk });
+async function uploadFile(actionId: string, kind: "screenshot" | "logcat", data: Buffer) {
+  const res = await fetch(`${API}/v1/agent/actions/${actionId}/file?kind=${kind}`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${TOKEN}`, "x-host-id": HOST_ID, "content-type": "application/octet-stream" },
+    body: data,
+    signal: AbortSignal.timeout(30_000),
+  });
+  if (!res.ok) throw new Error(`upload ${kind} failed: ${res.status}`);
+}
+
+const executor = new Executor({ exec, execBuffer: adbExecBuffer(ADB), uploadFile, session: (s) => streams.session(s), fetchApk });
 control = new Control({ api: API, apiWs: API_WS, token: TOKEN, hostId: HOST_ID, guard: gateKey ? new ActionGuard(gateKey) : null, executor, streams, log });
 control.start();
 
@@ -93,6 +103,11 @@ async function beat() {
       signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) console.error(`heartbeat rejected: ${res.status}`);
+    else {
+      const r = (await res.json()) as HeartbeatResponse;
+      collector.setWatched(r.watch ?? {});
+      control.setHalt(r.halt === true);
+    }
     if (!hb.adbOk) console.warn("adb unavailable — reporting no device data");
   } catch (e) {
     console.error(`heartbeat failed: ${(e as Error).message}`); // API может перезапускаться — launchd поднимет, мы повторим

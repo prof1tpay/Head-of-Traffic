@@ -17,14 +17,22 @@ export const isEnrolled = (s: DeviceState) => ENROLLED_STATES.includes(s);
 // ---------- телеметрия ----------
 
 /** Группы опроса. battery = уровень и зарядка, thermal = температура, net = сеть, mem/disk = свободная память/диск. */
-export const METRICS = ["battery", "thermal", "net", "mem", "disk"] as const;
+export const METRICS = ["battery", "thermal", "net", "mem", "disk", "apps"] as const;
 export type Metric = (typeof METRICS)[number];
 
-/** Частота опроса (Blueprint E): 30 с — батарея, температура, сеть; 5 мин — память и диск. */
-export const POLL_MS: Record<Metric, number> = { battery: 30_000, thermal: 30_000, net: 30_000, mem: 300_000, disk: 300_000 };
+/**
+ * Частота опроса (Blueprint E): 30 с — батарея, температура, сеть; 5 мин — память и диск.
+ * Наблюдаемые приложения — каждый heartbeat (15 с): один дешёвый `ps`, зато упавшее приложение поднимается за ~30 с, а не за минуту.
+ */
+export const POLL_MS: Record<Metric, number> = { battery: 30_000, thermal: 30_000, net: 30_000, mem: 300_000, disk: 300_000, apps: 15_000 };
 
 /** Значение старше этого — «нет данных». Старая цифра никогда не выдаётся за текущую. */
-export const FRESH_MS: Record<Metric, number> = { battery: 90_000, thermal: 90_000, net: 90_000, mem: 900_000, disk: 900_000 };
+export const FRESH_MS: Record<Metric, number> = { battery: 90_000, thermal: 90_000, net: 90_000, mem: 900_000, disk: 900_000, apps: 45_000 };
+
+/** Имя пакета Android (com.example.app). */
+export const PackageNameSchema = z.string().max(255).regex(/^[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+$/);
+/** Сколько приложений на телефоне можно поставить под наблюдение. */
+export const MAX_WATCHED = 20;
 
 export const NET_TYPES = ["wifi", "cellular", "ethernet", "vpn", "other", "none"] as const;
 
@@ -40,6 +48,8 @@ export const SampleSchema = z.object({
   net: z.enum(NET_TYPES).nullable().optional(),
   memFreeMb: z.number().int().min(0).max(10_000_000).nullable().optional(),
   diskFreeMb: z.number().int().min(0).max(100_000_000).nullable().optional(),
+  /** Наблюдаемые приложения, которые сейчас не запущены. [] — все работают. */
+  appsMissing: z.array(PackageNameSchema).max(MAX_WATCHED).nullable().optional(),
 });
 export type Sample = z.infer<typeof SampleSchema>;
 
@@ -70,6 +80,7 @@ export interface Snapshot {
   net: (typeof NET_TYPES)[number] | null;
   memFreeMb: number | null;
   diskFreeMb: number | null;
+  appsMissing: string[] | null;
 }
 
 /** Пороги degraded. Hypothesis: подобраны по типичным значениям, уточняем на реальном телефоне. */
@@ -92,7 +103,9 @@ export function healthOf(s: Snapshot, wasDegraded = false): Health {
   if (s.diskFreeMb !== null && s.diskFreeMb < L.minDiskFreeMb) reasons.push(`мало места: ${s.diskFreeMb} МБ`);
   if (s.net === "none") reasons.push("нет сети");
   if (reasons.length) return { status: "degraded", reasons };
-  const known = Object.values(s).some((v) => v !== null);
+  // Упавшее приложение — не болезнь телефона: его чинит runbook, а не статус degraded.
+  const { appsMissing: _apps, ...device } = s;
+  const known = Object.values(device).some((v) => v !== null);
   return { status: known ? "ok" : "unknown", reasons };
 }
 
@@ -170,3 +183,12 @@ export function manualTransition(current: DeviceState, target: ManualTarget, rol
 export const TagSchema = z.string().trim().toLowerCase().pipe(z.string().regex(/^[\p{L}\p{N}_.:-]{1,32}$/u));
 export const DeviceNameSchema = z.string().trim().min(1).max(64);
 export const GroupNameSchema = z.string().trim().min(1).max(64);
+
+/** Ответ API на heartbeat: id устройств и какие приложения на каком телефоне держать запущенными. */
+export interface HeartbeatResponse {
+  ok: true;
+  devices: { serial: string; id: string }[];
+  watch: Record<string, string[]>;
+  /** Аварийная остановка «всё»: агент не исполняет ничего, даже если конверт подписан. */
+  halt: boolean;
+}

@@ -6,6 +6,8 @@ import { ApprovalsPage } from "./pages/Approvals";
 import { DevicePage } from "./pages/Device";
 import { DevicesPage } from "./pages/Devices";
 import { EventsPage } from "./pages/Events";
+import { IncidentPage, IncidentsPage } from "./pages/Incidents";
+import { EmergencyBanner, EmergencyButton, useSwitches } from "./Emergency";
 import "./tokens.css";
 import "./app.css";
 
@@ -57,6 +59,7 @@ function Login({ onDone }: { onDone: (u: Me) => void }) {
 
 const NAV = [
   ["devices", "Устройства"],
+  ["incidents", "Инциденты"],
   ["approvals", "Подтверждения"],
   ["apks", "APK"],
   ["events", "Журнал"],
@@ -65,13 +68,20 @@ const NAV = [
 function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
   const route = useRoute();
   const [pending, setPending] = useState(0);
+  const [incidents, setIncidents] = useState(0);
+  const { switches, setSwitches } = useSwitches();
   useEffect(() => {
-    const load = () => api("/v1/actions?status=awaiting_approval").then((r) => setPending(r.actions.length)).catch(() => {});
+    const load = () => {
+      api("/v1/actions?status=awaiting_approval").then((r) => setPending(r.actions.length)).catch(() => {});
+      api("/v1/incidents?status=open").then((r) => setIncidents(r.incidents.length)).catch(() => {});
+    };
     load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, []);
   const page = route[0] === "devices" && route[1] ? <DevicePage id={route[1]} me={me} />
+    : route[0] === "incidents" && route[1] ? <IncidentPage id={route[1]} />
+    : route[0] === "incidents" ? <IncidentsPage />
     : route[0] === "approvals" ? <ApprovalsPage me={me} />
     : route[0] === "apks" ? <ApksPage />
     : route[0] === "events" ? <EventsPage />
@@ -82,15 +92,18 @@ function Shell({ me, onLogout }: { me: Me; onLogout: () => void }) {
         <div className="brand">Phone Farm OS</div>
         {NAV.map(([key, label]) => (
           <a key={key} href={`#/${key}`} className={route[0] === key ? "active" : ""}>
-            {label}{key === "approvals" && pending > 0 && <span className="badge">{pending}</span>}
+            {label}
+            {key === "approvals" && pending > 0 && <span className="badge">{pending}</span>}
+            {key === "incidents" && incidents > 0 && <span className="badge error">{incidents}</span>}
           </a>
         ))}
+        <EmergencyButton switches={switches} onChange={setSwitches} />
         <div className="side-foot">
           <span className="muted">{me.username} · {me.role === "owner" ? "Owner" : "Operator"}</span>
           <button className="link" onClick={async () => { await api("/v1/auth/logout", { body: {} }).catch(() => {}); onLogout(); }}>Выйти</button>
         </div>
       </nav>
-      <main className="content">{page}</main>
+      <main className="content"><EmergencyBanner switches={switches} me={me} onChange={setSwitches} />{page}</main>
     </div>
   );
 }

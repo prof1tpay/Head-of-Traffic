@@ -102,7 +102,7 @@ describe.skipIf(!url)("M2: registry and telemetry", () => {
 
   it("shows fresh telemetry with timestamps", async () => {
     const t = (await device()).telemetry;
-    expect(t.snapshot).toEqual({ batteryPct: 86, charging: true, tempC: 32, net: "wifi", memFreeMb: 1500, diskFreeMb: 70000 });
+    expect(t.snapshot).toEqual({ batteryPct: 86, charging: true, tempC: 32, net: "wifi", memFreeMb: 1500, diskFreeMb: 70000, appsMissing: null });
     expect(t.metrics.battery.ok).toBe(true);
     expect(Date.now() - Date.parse(t.metrics.battery.at)).toBeLessThan(60_000);
   });

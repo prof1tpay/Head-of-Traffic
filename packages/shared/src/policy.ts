@@ -31,7 +31,8 @@ export const POLICY: Record<ActionType, Rule> = {
     actors: [...HUMANS, "chief"],
     approval: (a) => a.type === "run_script" && a.deviceIds.length > 1,
   },
-  screenshot: { actors: [...HUMANS, "runbook"], approval: false },
+  screenshot: { actors: [...HUMANS, "runbook"], approval: false, perDevicePerHour: 12 },
+  collect_logs: { actors: [...HUMANS, "runbook"], approval: false, perDevicePerHour: 12 },
   factory_reset: { actors: ["owner"], approval: true, requiresTotp: true },
   wipe_data: { actors: ["owner"], approval: true, requiresTotp: true },
 };

@@ -43,6 +43,10 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export interface ExecutorDeps {
   exec: Exec;
+  /** Бинарный вывод (скриншот). */
+  execBuffer?: (serial: string, args: string[], timeoutMs: number) => Promise<Buffer>;
+  /** Загрузить файл досье в API, привязав к действию (а через него — к инциденту). */
+  uploadFile?: (actionId: string, kind: "screenshot" | "logcat", data: Buffer) => Promise<void>;
   /** Открытая трансляция этого телефона, если есть. */
   session: (serial: string) => ScrcpySession | undefined;
   /** Скачать APK с API, проверить SHA-256, вернуть путь к временному файлу. */
@@ -56,9 +60,9 @@ export class Executor {
   constructor(private readonly d: ExecutorDeps) {}
 
   /** Действия одного телефона идут строго по очереди: тап не обгонит предыдущий свайп. */
-  run(action: Action, serial: string): Promise<ExecResult> {
+  run(action: Action, serial: string, actionId = ""): Promise<ExecResult> {
     const prev = this.chains.get(serial) ?? Promise.resolve();
-    const next = prev.then(() => this.exec(action, serial)).catch((e) => ({ ok: false, detail: (e as Error).message.slice(0, 500), via: "none" as const }));
+    const next = prev.then(() => this.exec(action, serial, actionId)).catch((e) => ({ ok: false, detail: (e as Error).message.slice(0, 500), via: "none" as const }));
     this.chains.set(serial, next);
     void next.finally(() => { if (this.chains.get(serial) === next) this.chains.delete(serial); });
     return next;
@@ -83,7 +87,7 @@ export class Executor {
     return portrait(s) === portrait(like) ? s : { w: s.h, h: s.w };
   }
 
-  private async exec(action: Action, serial: string): Promise<ExecResult> {
+  private async exec(action: Action, serial: string, actionId: string): Promise<ExecResult> {
     switch (action.type) {
       case "input": return this.input(action.input, serial);
       case "reconnect": {
@@ -125,8 +129,22 @@ export class Executor {
       }
       case "factory_reset":
         return { ok: false, detail: "сброс к заводским через ADB без root невозможен — только вручную на телефоне", via: "none" };
-      case "screenshot":
-        return { ok: false, detail: "скриншоты сохраняются в досье инцидента — появятся в M4", via: "none" };
+      case "screenshot": {
+        if (!this.d.execBuffer || !this.d.uploadFile) return { ok: false, detail: "скриншоты не настроены", via: "none" };
+        const png = await this.d.execBuffer(serial, ["exec-out", "screencap", "-p"], 20_000);
+        if (png.length < 8 || png.readUInt32BE(0) !== 0x89504e47) return { ok: false, detail: "screencap вернул не PNG (экран заблокирован или защищён?)", via: "adb" };
+        await this.d.uploadFile(actionId, "screenshot", png);
+        return { ok: true, detail: `screenshot ${Math.round(png.length / 1024)} KB → досье`, via: "adb" };
+      }
+      case "collect_logs": {
+        if (!this.d.uploadFile) return { ok: false, detail: "загрузка не настроена", via: "none" };
+        // Только чтение: буфер падений и последние ошибки. Объём ограничен, хранится только в досье (30 дней).
+        const crash = await this.shell(serial, ["logcat", "-b", "crash", "-d", "-t", "200"], 20_000).catch((e) => `logcat crash: ${(e as Error).message}`);
+        const errors = await this.shell(serial, ["logcat", "-d", "-t", "400", "'*:E'"], 20_000).catch((e) => `logcat errors: ${(e as Error).message}`);
+        const text = `=== crash buffer ===\n${crash.trim()}\n\n=== recent errors ===\n${errors.trim()}\n`;
+        await this.d.uploadFile(actionId, "logcat", Buffer.from(text.slice(-512 * 1024), "utf8"));
+        return { ok: true, detail: `logcat ${Math.round(text.length / 1024)} KB → досье`, via: "adb" };
+      }
       case "run_script":
         return { ok: false, detail: "скрипты — волна 2", via: "none" };
     }

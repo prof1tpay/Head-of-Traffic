@@ -41,7 +41,9 @@ export const ActionSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("update_apk"), ...base, apkSha256: z.string().regex(/^[a-f0-9]{64}$/) }),
   z.object({ type: z.literal("open_play_store_page"), ...base, packageName: z.string().regex(/^[a-zA-Z0-9_.]+$/).max(255) }),
   z.object({ type: z.literal("run_script"), deviceIds: z.array(DeviceId).min(1).max(500), scriptId: z.string().min(1) }),
-  z.object({ type: z.literal("screenshot"), ...base }),
+  // Досье инцидента (M4): скриншот и выдержка logcat сохраняются только там (Blueprint E).
+  z.object({ type: z.literal("screenshot"), ...base, incidentId: z.string().uuid() }),
+  z.object({ type: z.literal("collect_logs"), ...base, incidentId: z.string().uuid() }),
   z.object({ type: z.literal("factory_reset"), ...base }),
   z.object({ type: z.literal("wipe_data"), ...base, packageName: z.string().regex(/^[a-zA-Z0-9_.]+$/).max(255) }),
 ]);

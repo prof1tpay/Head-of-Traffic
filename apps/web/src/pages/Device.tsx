@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import { ACTION_LABEL, ago, api, type ActionRow, type Apk, type Device, type Me } from "../api";
+import { ACTION_LABEL, ago, api, type ActionRow, type Apk, type Device, type IncidentRow, type Me } from "../api";
+import { IncidentList } from "./Incidents";
 import { ScreenClient, type ScreenState } from "../screen";
 import { StateBadge, val } from "./Devices";
 
@@ -55,7 +56,7 @@ function Screen({ device }: { device: Device }) {
       </div>
       <div className="keys">{KEYS.map(([label, code]) => <button key={code} onClick={() => client.current?.send({ kind: "key", keycode: code })}>{label}</button>)}</div>
       <form className="text-input" onSubmit={(e) => { e.preventDefault(); if (text) { client.current?.send({ kind: "text", text }); setText(""); } }}>
-        <input value={text} onChange={(e) => setText(e.target.value)} placeholder="Текст на телефон" title="Текст не сохраняется в журнале" maxLength={1000} autoComplete="off" />
+        <input value={text} onChange={(e) => setText(e.target.value)} aria-label="Текст на телефон" placeholder="Текст на телефон" title="Текст не сохраняется в журнале" maxLength={1000} autoComplete="off" />
         <button>Ввести</button>
       </form>
       <p className="small muted">
@@ -99,12 +100,13 @@ function Actions({ device, me }: { device: Device; me: Me }) {
       <div className="row">
         <button onClick={() => run({ type: "reconnect" })}>Переподключить</button>
         <button onClick={() => run({ type: "reboot" }, `Перезагрузить ${device.name}?`)}>Перезагрузить</button>
+        {device.state === "incident" ? <button onClick={() => transition("resolve")}>Инцидент решён</button> : null}
         {device.state === "maintenance"
           ? <button onClick={() => transition("in_service")}>Вернуть в работу</button>
           : <button onClick={() => transition("maintenance")}>На обслуживание</button>}
       </div>
       <div className="row">
-        <input value={pkg} onChange={(e) => setPkg(e.target.value.trim())} placeholder="пакет, напр. com.zhiliaoapp.musically" className="mono" />
+        <input value={pkg} onChange={(e) => setPkg(e.target.value.trim())} aria-label="Пакет приложения" placeholder="пакет, напр. com.zhiliaoapp.musically" className="mono" />
         <button disabled={!pkgOk} onClick={() => run({ type: "restart_app", packageName: pkg })}>Перезапустить</button>
         <button disabled={!pkgOk} onClick={() => run({ type: "open_play_store_page", packageName: pkg })}>Открыть в Play</button>
       </div>
@@ -128,12 +130,57 @@ function Actions({ device, me }: { device: Device; me: Me }) {
   );
 }
 
+/** Приложения, которые должны работать: упало — runbook перезапускает, падает снова и снова — инцидент. */
+function WatchedApps({ device, onSaved }: { device: Device; onSaved: () => void }) {
+  const [pkg, setPkg] = useState("");
+  const [msg, setMsg] = useState("");
+  const missing = device.telemetry.snapshot.appsMissing;
+  const save = async (list: string[]) => {
+    try { await api(`/v1/devices/${device.id}`, { body: { watchedPackages: list } }); setMsg(""); onSaved(); } catch (e) { setMsg((e as Error).message === "bad request" ? "Неверное имя пакета (пример: com.zhiliaoapp.musically)" : (e as Error).message); }
+  };
+  return (
+    <section className="card">
+      <h2>Наблюдаемые приложения</h2>
+      <p className="small muted">Если приложение из списка не запущено 2 замера подряд (~15–30 с), его перезапустит автоматика. Ход — в журнале.</p>
+      {device.watchedPackages.length === 0 ? <p className="small muted">Список пуст.</p> : (
+        <ul className="history">
+          {device.watchedPackages.map((p) => (
+            <li key={p} className="watched">
+              <span className="mono">{p}</span>
+              {missing === null ? <span className="muted small">нет данных</span>
+                : missing.includes(p) ? <span className="state error">не запущено</span> : <span className="state ok">работает</span>}
+              <button className="link" onClick={() => save(device.watchedPackages.filter((x) => x !== p))}>убрать</button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="row" onSubmit={(e) => { e.preventDefault(); if (pkg) void save([...new Set([...device.watchedPackages, pkg])]).then(() => setPkg("")); }}>
+        <input className="mono" aria-label="Пакет для наблюдения" value={pkg} onChange={(e) => setPkg(e.target.value.trim())} placeholder="com.zhiliaoapp.musically" />
+        <button disabled={!pkg}>Добавить</button>
+      </form>
+      {msg && <p className="error-text small">{msg}</p>}
+    </section>
+  );
+}
+
+function DeviceIncidents({ id }: { id: string }) {
+  const [rows, setRows] = useState<IncidentRow[]>([]);
+  useEffect(() => {
+    const load = () => api<{ incidents: IncidentRow[] }>(`/v1/incidents?status=open&device=${id}`).then((r) => setRows(r.incidents)).catch(() => {});
+    load();
+    const t = setInterval(load, 5000);
+    return () => clearInterval(t);
+  }, [id]);
+  if (!rows.length) return null;
+  return <section className="card incident-card"><h2>Открытые инциденты</h2><IncidentList rows={rows} /></section>;
+}
+
 export function DevicePage({ id, me }: { id: string; me: Me }) {
   const [d, setD] = useState<Device | null>(null);
   const [error, setError] = useState("");
+  const load = () => api<{ device: Device }>(`/v1/devices/${id}`).then((r) => { setD(r.device); setError(""); }).catch((e) => setError(e.message));
   useEffect(() => {
-    const load = () => api<{ device: Device }>(`/v1/devices/${id}`).then((r) => { setD(r.device); setError(""); }).catch((e) => setError(e.message));
-    load();
+    void load();
     const t = setInterval(load, 5000);
     return () => clearInterval(t);
   }, [id]);
@@ -151,6 +198,7 @@ export function DevicePage({ id, me }: { id: string; me: Me }) {
       <div className="device-grid">
         {canView ? <Screen device={d} /> : <div className="screen-col"><div className="screen-box error"><div className="screen-overlay"><p>Телефон не на связи — экрана нет.</p></div></div></div>}
         <div className="side-col">
+          <DeviceIncidents id={d.id} />
           <section className="card">
             <h2>Телеметрия</h2>
             <dl className="kv">
@@ -166,6 +214,7 @@ export function DevicePage({ id, me }: { id: string; me: Me }) {
               <dt>Теги</dt><dd>{d.tags.join(", ") || "—"}</dd>
             </dl>
           </section>
+          <WatchedApps device={d} onSaved={load} />
           <Actions device={d} me={me} />
         </div>
       </div>

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import { EventEmitter } from "node:events";
 import { ActionSchema, canApprove, evaluate, signAction, targetsOf, type Action, type Actor, type SignedAction } from "@pfo/shared";
 import type pg from "pg";
+import { activeSwitches, blockedBy } from "./emergency.js";
 import { appendEvent } from "./events.js";
 
 export interface SubmitResult { id: string; decision: "allow" | "needs_approval" | "deny"; reason: string; status: string }
@@ -32,7 +33,9 @@ const REDACT_TEXT_SQL = `UPDATE action SET params = jsonb_set(params, '{input,te
   WHERE id = ANY($1) AND type='input' AND params->'input'->>'kind' = 'text' AND status IN ('done','failed','rejected','denied')`;
 
 /** Проверки, которых нет в чистой политике: устройство существует и в реестре, APK загружен. */
-async function precheck(c: pg.PoolClient, action: Action, devices: string[]): Promise<string | null> {
+async function precheck(c: pg.PoolClient, action: Action, actor: Actor, devices: string[]): Promise<string | null> {
+  const stop = blockedBy(await activeSwitches(c), action, actor);
+  if (stop) return stop;
   const { rows } = await c.query<{ id: string; state: string; adb_state: string | null }>(
     `SELECT id, state, adb_state FROM device WHERE id = ANY($1)`, [devices],
   );
@@ -74,7 +77,7 @@ export async function submitAction(db: pg.Pool, raw: unknown, actor: Actor, rece
       [action.type, devices],
     );
     const history = rows.map((r) => ({ type: r.type, deviceId: r.device_id, at: r.at.getTime() }));
-    const pre = await precheck(client, action, devices);
+    const pre = await precheck(client, action, actor, devices);
     const d = pre ? ({ decision: "deny", reason: pre } as const) : evaluate(action, actor, history, Date.now());
     const status = d.decision === "allow" ? "queued" : d.decision === "needs_approval" ? "awaiting_approval" : "denied";
     const id = randomUUID();
@@ -91,6 +94,8 @@ export async function submitAction(db: pg.Pool, raw: unknown, actor: Actor, rece
       actionStartedAt.set(id, receivedAt);
       gateEvents.emit("queued");
     }
+    // Отказ — повод для правил (M4): третья перезагрузка за час → инцидент.
+    if (d.decision === "deny") gateEvents.emit("denied", { id, action, actor, reason: d.reason });
     return { id, decision: d.decision, reason: d.reason, status };
   } catch (e) {
     await client.query("ROLLBACK");

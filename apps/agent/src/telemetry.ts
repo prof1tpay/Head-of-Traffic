@@ -83,6 +83,23 @@ export function parseDf(out: string): number | null {
   return kb === null ? null : Math.floor(kb / 1024);
 }
 
+/**
+ * `ps -A -o NAME` (Android 8+) или `ps` (старее): имена процессов. Главный процесс приложения называется как пакет;
+ * дочерние — `пакет:имя`, их не считаем.
+ */
+export function parsePs(out: string): Set<string> {
+  const names = new Set<string>();
+  const lines = out.trim().split("\n");
+  for (const l of lines.slice(1)) {
+    const name = l.trim().split(/\s+/).pop();
+    if (name) names.add(name);
+  }
+  // `ps -o NAME` без заголовка на некоторых прошивках — тогда первая строка тоже имя.
+  const first = lines[0]?.trim();
+  if (first && !/\bNAME\b/.test(first)) names.add(first.split(/\s+/).pop()!);
+  return names;
+}
+
 /** `getprop` целиком → модель и версия Android. */
 export function parseGetprop(out: string): Props {
   const prop = (k: string) => {
@@ -98,6 +115,12 @@ const TIMEOUT = 10_000;
 export class Collector {
   private lastPoll = new Map<string, Map<Metric, number>>();
   private props = new Map<string, Props>();
+  private watched = new Map<string, string[]>();
+
+  /** Список наблюдаемых приложений приходит из ответа API на heartbeat. */
+  setWatched(watch: Record<string, string[]>) {
+    this.watched = new Map(Object.entries(watch).filter(([, pkgs]) => pkgs.length));
+  }
 
   constructor(private readonly exec: Exec, private readonly slackMs = 2_000) {}
 
@@ -115,7 +138,7 @@ export class Collector {
 
   due(serial: string, now: number): Metric[] {
     const last = this.lastPoll.get(serial);
-    return METRICS.filter((m) => !last?.has(m) || now - last.get(m)! >= POLL_MS[m] - this.slackMs);
+    return METRICS.filter((m) => (m !== "apps" || this.watched.has(serial)) && (!last?.has(m) || now - last.get(m)! >= POLL_MS[m] - this.slackMs));
   }
 
   async collect(serial: string, now = Date.now()): Promise<{ sample?: Sample; props?: Props }> {
@@ -126,13 +149,14 @@ export class Collector {
 
     const run = (args: string[]) => this.exec(serial, ["shell", ...args], TIMEOUT).catch(() => null);
     const want = (m: Metric) => polled.includes(m);
-    const [battery, thermal, net, mem, disk, getprop] = await Promise.all([
+    const [battery, thermal, net, mem, disk, getprop, ps] = await Promise.all([
       want("battery") || want("thermal") ? run(["dumpsys", "battery"]) : null,
       want("thermal") ? run(["dumpsys", "thermalservice"]) : null,
       want("net") ? run(["dumpsys", "connectivity"]) : null,
       want("mem") ? run(["cat", "/proc/meminfo"]) : null,
       want("disk") ? run(["df", "-k", "/data"]) : null,
       this.props.has(serial) ? null : run(["getprop"]),
+      want("apps") ? run(["ps", "-A", "-o", "NAME"]).then((o) => (o !== null && o.trim().split("\n").length > 1 ? o : run(["ps"]))) : null,
     ]);
 
     if (getprop !== null) {
@@ -150,6 +174,10 @@ export class Collector {
     if (want("net")) sample.net = net === null ? null : parseConnectivity(net);
     if (want("mem")) sample.memFreeMb = mem === null ? null : parseMeminfo(mem);
     if (want("disk")) sample.diskFreeMb = disk === null ? null : parseDf(disk);
+    if (want("apps")) {
+      const running = ps === null ? null : parsePs(ps);
+      sample.appsMissing = running === null || running.size < 3 ? null : (this.watched.get(serial) ?? []).filter((p) => !running.has(p));
+    }
 
     return { sample: polled.length ? sample : undefined, props: this.props.get(serial) };
   }

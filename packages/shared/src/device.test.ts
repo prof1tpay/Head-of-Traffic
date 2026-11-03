@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { healthOf, manualTransition, observe, presenceOf, type Snapshot } from "./device.js";
 
-const empty: Snapshot = { batteryPct: null, charging: null, tempC: null, net: null, memFreeMb: null, diskFreeMb: null };
+const empty: Snapshot = { batteryPct: null, charging: null, tempC: null, net: null, memFreeMb: null, diskFreeMb: null, appsMissing: null };
 const ok = healthOf({ ...empty, batteryPct: 80, tempC: 30, net: "wifi" });
 const unknown = healthOf(empty);
 

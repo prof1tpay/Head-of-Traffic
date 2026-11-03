@@ -33,8 +33,22 @@ export interface Device {
   id: string; serial: string; name: string | null; state: string; stateReason: string; stateChangedAt: string;
   adbState: string | null; lastSeen: string | null; model: string | null; android: string | null; tags: string[];
   groups: { id: string; name: string }[];
-  telemetry: { snapshot: { batteryPct: number | null; charging: boolean | null; tempC: number | null; net: string | null; memFreeMb: number | null; diskFreeMb: number | null } };
+  watchedPackages: string[];
+  openIncidents: number;
+  telemetry: { snapshot: { batteryPct: number | null; charging: boolean | null; tempC: number | null; net: string | null; memFreeMb: number | null; diskFreeMb: number | null; appsMissing: string[] | null } };
 }
+
+export interface IncidentRow {
+  id: string; device_id: string | null; device_name: string | null; host_id: string | null; rule: string; severity: "low" | "medium" | "high";
+  status: "open" | "resolved"; title: string; occurrences: number; first_seen: string; last_seen: string;
+  resolved_at: string | null; resolved_by: string | null; resolution: string | null;
+}
+
+export interface Switch { name: string; label: string; active: boolean; changed_by: string | null; changed_at: string; reason: string | null }
+
+export const SEVERITY_LABEL: Record<string, string> = { high: "высокий", medium: "средний", low: "низкий" };
+export const SEVERITY_TONE: Record<string, string> = { high: "error", medium: "warn", low: "muted" };
+export const RUNBOOK_LABEL: Record<string, string> = { reconnect: "Переподключение", app_restart: "Перезапуск приложения", reboot: "Перезагрузка" };
 
 export interface ActionRow {
   id: string; type: string; device_ids: string[]; params: any; actor: string; decision: string; reason: string;
@@ -55,7 +69,7 @@ export const STATE_TONE: Record<string, string> = {
 export const ACTION_LABEL: Record<string, string> = {
   reconnect: "Переподключить", restart_app: "Перезапуск приложения", reboot: "Перезагрузка", input: "Ввод",
   install_apk: "Установка APK", update_apk: "Обновление APK", open_play_store_page: "Страница Play", run_script: "Скрипт",
-  screenshot: "Скриншот", factory_reset: "Сброс к заводским", wipe_data: "Очистка данных приложения",
+  screenshot: "Скриншот в досье", collect_logs: "Логи в досье", factory_reset: "Сброс к заводским", wipe_data: "Очистка данных приложения",
 };
 
 export const ago = (iso: string | null) => {

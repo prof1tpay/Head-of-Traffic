@@ -94,7 +94,7 @@ export function DevicesPage() {
               return (
                 <tr key={d.id} onClick={() => (location.hash = `#/devices/${d.id}`)} className="clickable">
                   <td><a href={`#/devices/${d.id}`}>{d.name}</a><div className="muted small">{d.model} · Android {d.android ?? "?"}</div></td>
-                  <td><StateBadge state={d.state} />{d.stateReason && <div className="muted small">{d.stateReason}</div>}</td>
+                  <td><StateBadge state={d.state} />{d.openIncidents > 0 && <span className="state error"> инцидентов: {d.openIncidents}</span>}{d.stateReason && <div className="muted small">{d.stateReason}</div>}</td>
                   <td>{val(s.batteryPct, "%")}{s.charging ? " ⚡" : ""}</td>
                   <td>{val(s.tempC === null ? null : s.tempC.toFixed(1), "°")}</td>
                   <td>{val(s.net)}</td>

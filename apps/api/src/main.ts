@@ -13,7 +13,7 @@ const app = buildApp({
   maxStreamsPerHost: cfg.MAX_STREAMS_PER_HOST,
 });
 
-const stopMaintenance = await startMaintenance(db, app.log);
+const stopMaintenance = await startMaintenance(db, app.log, cfg.DATA_DIR);
 
 const shutdown = async () => {
   stopMaintenance();

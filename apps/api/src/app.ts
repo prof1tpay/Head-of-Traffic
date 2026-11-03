@@ -9,15 +9,17 @@ import websocket from "@fastify/websocket";
 import Fastify, { type FastifyInstance, type FastifyReply, type FastifyRequest } from "fastify";
 import type pg from "pg";
 import { z } from "zod";
-import { ActionTiming, DEVICE_STATES, DeviceNameSchema, FromViewer, GroupNameSchema, HeartbeatSchema, MANUAL_TARGETS, TagSchema, type ToViewer } from "@pfo/shared";
+import { ActionTiming, DEVICE_STATES, DeviceNameSchema, FromViewer, GroupNameSchema, HeartbeatSchema, MANUAL_TARGETS, MAX_WATCHED, PackageNameSchema, TagSchema, type ToViewer } from "@pfo/shared";
+import { listSwitches, setSwitch, SWITCHES } from "./emergency.js";
+import { attachFile, getIncident, INCIDENT_FILE, listIncidents, resolveById } from "./incidents.js";
 import { ApkError, inspectApkFile } from "./apk.js";
 import { AgentHub, ScreenHub, type ResultEvent } from "./hub.js";
 import { checkTotp, createUser, login, logout, revokeAllSessions, userFromToken, type User } from "./auth.js";
-import { appendEvent } from "./events.js";
+import { ACTOR_JOIN_SQL, ACTOR_NAME_SQL, appendEvent } from "./events.js";
 import { decideAction, dispatchQueued, recordResult, submitAction } from "./gate.js";
 import {
   createGroup, deleteGroup, enrollDevice, getDevice, listDevices, listGroups, listHosts, processHeartbeat,
-  renameGroup, telemetrySeries, transitionDevice, updateDevice, type Result,
+  renameGroup, setState, telemetrySeries, transitionDevice, updateDevice, type Result,
 } from "./devices.js";
 
 const Uuid = z.string().uuid();
@@ -26,11 +28,18 @@ const Enroll = z.object({
   groupIds: z.array(Uuid).min(1).max(50),
   tags: z.array(TagSchema).max(30).default([]),
 });
+const Watched = z.array(PackageNameSchema).max(MAX_WATCHED);
 const UpdateDevice = z.object({
   name: DeviceNameSchema.optional(),
   tags: z.array(TagSchema).max(30).optional(),
   groupIds: z.array(Uuid).max(50).optional(),
+  watchedPackages: Watched.optional(),
 });
+const IncidentsQuery = z.object({ status: z.enum(["open", "resolved", "all"]).default("open"), device: Uuid.optional() });
+const ResolveBody = z.object({ note: z.string().trim().min(1).max(500) });
+const EmergencyBody = z.object({ name: z.enum(SWITCHES), active: z.boolean(), reason: z.string().trim().max(300).default("") });
+const FileKind = z.enum(["screenshot", "logcat"]);
+const MAX_DOSSIER_FILE = 10 * 1024 * 1024;
 const Transition = z.object({ to: z.enum(MANUAL_TARGETS) });
 const GroupBody = z.object({ name: GroupNameSchema });
 const DeviceQuery = z.object({
@@ -95,7 +104,9 @@ export function buildApp(opts: AppOptions): FastifyInstance {
   app.addHook("onRequest", async (req, reply) => {
     if (req.method !== "POST") return;
     const isUpload = req.url === "/v1/apks" && req.headers["x-pfo-upload"] === "1";
-    if (!isUpload && !String(req.headers["content-type"] ?? "").startsWith("application/json")) {
+    // Агент ходит с Bearer-токеном в заголовке — браузер с чужого сайта так не может, CSRF тут не применим.
+    const isAgent = req.url.startsWith("/v1/agent/") && String(req.headers.authorization ?? "").startsWith("Bearer ");
+    if (!isUpload && !isAgent && !String(req.headers["content-type"] ?? "").startsWith("application/json")) {
       return reply.code(415).send({ error: "json only" });
     }
   });
@@ -257,10 +268,10 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const q = EventsQuery.safeParse(req.query);
     if (!q.success) return reply.code(400).send({ error: "bad request" });
     const { rows } = await db.query(
-      `SELECT id, ts, actor, type, payload FROM event
-        WHERE ($1::bigint IS NULL OR id < $1) AND ($2::text IS NULL OR type LIKE $2 || '%')
-          AND ($3::text IS NULL OR payload->>'id' = $3)
-        ORDER BY id DESC LIMIT $4`,
+      `SELECT e.id, e.ts, e.actor, ${ACTOR_NAME_SQL} AS actor_name, e.type, e.payload FROM event e ${ACTOR_JOIN_SQL}
+        WHERE ($1::bigint IS NULL OR e.id < $1) AND ($2::text IS NULL OR e.type LIKE $2 || '%')
+          AND ($3::text IS NULL OR e.payload->>'id' = $3)
+        ORDER BY e.id DESC LIMIT $4`,
       [q.data.before ?? null, q.data.type ?? null, q.data.device ?? null, q.data.limit],
     );
     return { events: rows.map((r) => ({ ...r, id: Number(r.id) })) };
@@ -334,6 +345,75 @@ export function buildApp(opts: AppOptions): FastifyInstance {
     const file = path.join(dataDir, "apks", `${sha}.apk`);
     if (!known.rowCount || !(await stat(file).catch(() => null))) return reply.code(404).send({ error: "not found" });
     return reply.type("application/vnd.android.package-archive").send(createReadStream(file));
+  });
+
+  // ---- инциденты (M4) ----
+  app.get("/v1/incidents", { preHandler: requireUser }, async (req, reply) => {
+    const q = IncidentsQuery.safeParse(req.query);
+    if (!q.success) return reply.code(400).send({ error: "bad request" });
+    return { incidents: await listIncidents(db, q.data.status, q.data.device) };
+  });
+  app.get("/v1/incidents/:id", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    if (!id) return reply.code(400).send({ error: "bad id" });
+    const inc = await getIncident(db, id);
+    return inc ? { incident: inc } : reply.code(404).send({ error: "not found" });
+  });
+  app.post("/v1/incidents/:id/resolve", { preHandler: requireUser }, async (req, reply) => {
+    const id = idParam(req);
+    const b = ResolveBody.safeParse(req.body);
+    if (!id || !b.success) return reply.code(400).send({ error: "bad request" });
+    const u = req.user!;
+    const r = await resolveById(db, id, `${u.role}:${u.id}`, b.data.note);
+    if (!r) return reply.code(409).send({ error: "not open" });
+    // Телефон висел в состоянии incident из-за этого инцидента — вернуть по факту связи.
+    if (r.device_id) {
+      const d = (await db.query(`SELECT id, serial, host_id, state, state_reason, adb_state FROM device WHERE id=$1`, [r.device_id])).rows[0];
+      const others = await db.query(`SELECT 1 FROM incident WHERE device_id=$1 AND status='open' AND rule='device_offline'`, [r.device_id]);
+      if (d?.state === "incident" && !others.rowCount) await setState(db, d, d.adb_state === "device" ? "online" : "offline", `инцидент закрыт: ${b.data.note}`, `${u.role}:${u.id}`, true);
+    }
+    return { ok: true };
+  });
+  app.get("/v1/incidents/:id/files/:name", { preHandler: requireUser }, async (req, reply) => {
+    const { id, name } = req.params as { id: string; name: string };
+    if (!Uuid.safeParse(id).success || !INCIDENT_FILE.test(name)) return reply.code(400).send({ error: "bad request" });
+    const file = path.join(dataDir, "incidents", id, name);
+    if (!(await stat(file).catch(() => null))) return reply.code(404).send({ error: "not found" });
+    reply.header("cache-control", "private, no-store");
+    return reply.type(name.endsWith(".png") ? "image/png" : "text/plain; charset=utf-8").send(createReadStream(file));
+  });
+  app.post("/v1/agent/actions/:id/file", { preHandler: requireAgent }, async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    const kind = FileKind.safeParse((req.query as { kind?: string }).kind);
+    const body = req.body as Readable | undefined;
+    if (!Uuid.safeParse(id).success || !kind.success || !body || typeof body.pipe !== "function") return reply.code(400).send({ error: "bad request" });
+    // Файл принимаем только к действию досье, которое сейчас исполняется, и только нужного типа.
+    const { rows } = await db.query(`SELECT type, params, status FROM action WHERE id=$1`, [id]);
+    const a = rows[0];
+    const expected = kind.data === "screenshot" ? "screenshot" : "collect_logs";
+    if (!a || a.status !== "sent" || a.type !== expected || !a.params?.incidentId) return reply.code(409).send({ error: "no such dossier action" });
+    const chunks: Buffer[] = [];
+    let size = 0;
+    for await (const c of body) {
+      size += (c as Buffer).length;
+      if (size > MAX_DOSSIER_FILE) return reply.code(413).send({ error: "too large" });
+      chunks.push(c as Buffer);
+    }
+    const data = Buffer.concat(chunks);
+    if (kind.data === "screenshot" && (data.length < 8 || data.readUInt32BE(0) !== 0x89504e47)) return reply.code(400).send({ error: "not a PNG" });
+    return { ok: true, file: await attachFile(db, dataDir, a.params.incidentId, id, kind.data, data) };
+  });
+
+  // ---- аварийная остановка ----
+  app.get("/v1/emergency", { preHandler: requireUser }, async () => ({ switches: await listSwitches(db) }));
+  app.post("/v1/emergency", { preHandler: requireUser }, async (req, reply) => {
+    const b = EmergencyBody.safeParse(req.body);
+    if (!b.success) return reply.code(400).send({ error: "bad request" });
+    const r = await setSwitch(db, b.data.name, b.data.active, req.user!, b.data.reason);
+    if (!r.ok) return reply.code(r.code).send({ error: r.reason });
+    if (r.changed && b.data.active && (b.data.name === "all" || b.data.name === "streams")) screens.closeAll("аварийная остановка");
+    if (r.changed && b.data.name === "all") agents.broadcast({ t: "halt", on: b.data.active });
+    return { ok: true, switches: await listSwitches(db) };
   });
 
   // ---- замер задержки ввода (критерий M3: ≤ 300 мс) ----

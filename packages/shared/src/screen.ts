@@ -52,6 +52,8 @@ export const ToAgent = z.discriminatedUnion("t", [
   }),
   z.object({ t: z.literal("stream_start"), sid: z.string().uuid(), serial: z.string().min(1).max(128), params: StreamParams }),
   z.object({ t: z.literal("stream_stop"), sid: z.string().uuid() }),
+  /** Аварийная остановка «всё»: агент перестаёт исполнять что-либо до снятия. */
+  z.object({ t: z.literal("halt"), on: z.boolean() }),
 ]);
 export type ToAgent = z.infer<typeof ToAgent>;
 

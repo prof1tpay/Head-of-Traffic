@@ -27,6 +27,8 @@ export class Control {
   private backoff = 1_000;
   private stopped = false;
   private poller?: NodeJS.Timeout;
+  /** Аварийная остановка «всё» (из WS или ответа на heartbeat). */
+  halted = false;
 
   constructor(private readonly o: ControlOptions) {}
 
@@ -62,6 +64,7 @@ export class Control {
       if (msg.t === "actions") for (const env of msg.actions) void this.handle(env);
       else if (msg.t === "stream_start") void this.o.streams.start(msg.sid, msg.serial, msg.params);
       else if (msg.t === "stream_stop") this.o.streams.stop(msg.sid);
+      else if (msg.t === "halt") this.setHalt(msg.on);
     });
     ws.on("close", () => {
       // Без канала управления видео бесполезно (ввода не будет) — закрываем трансляции, API их перезапросит.
@@ -71,6 +74,13 @@ export class Control {
       this.backoff = Math.min(this.backoff * 2, 10_000);
     });
     ws.on("error", (e) => this.o.log(`control ws: ${e.message}`));
+  }
+
+  setHalt(on: boolean) {
+    if (on === this.halted) return;
+    this.halted = on;
+    this.o.log(on ? "АВАРИЙНАЯ ОСТАНОВКА: действия не исполняются" : "аварийная остановка снята");
+    if (on) this.o.streams.stopAll("emergency stop");
   }
 
   send(msg: FromAgent) {
@@ -113,9 +123,10 @@ export class Control {
   async handle(env: Envelope) {
     const received = performance.now();
     if (!this.o.guard) return this.send({ t: "result", id: env.id, ok: false, detail: "агенту не задан GATE_PUBLIC_KEY — действия отклоняются" });
+    if (this.halted) return this.send({ t: "result", id: env.id, ok: false, detail: "agent rejected: аварийная остановка" });
     const v = this.o.guard.accept(env);
     if (!v.ok) return this.send({ t: "result", id: env.id, ok: false, detail: `agent rejected: ${v.reason}` });
-    const r = await this.o.executor.run(v.action, env.serial);
+    const r = await this.o.executor.run(v.action, env.serial, env.id);
     this.send({ t: "result", id: env.id, ok: r.ok, detail: r.detail, timing: { via: r.via, agentMs: Math.round((performance.now() - received) * 10) / 10 } });
   }
 }

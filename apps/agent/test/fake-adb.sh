@@ -8,6 +8,9 @@ dir="$here/fixtures"
 state="${FAKE_ADB_STATE:-${TMPDIR:-/tmp}/fake-adb-state}"
 mkdir -p "$state"
 [ -n "${FAKE_ADB_LOG:-}" ] && echo "$*" >> "$FAKE_ADB_LOG"
+# Запущенные процессы «телефона»: monkey добавляет пакет, am force-stop убирает. Убить приложение в тесте — удалить строку.
+running="$state/running.txt"
+[ -f "$running" ] || printf 'init\nsystem_server\ncom.android.systemui\ncom.example.app\n' > "$running"
 if [ "$1" = "devices" ]; then
   echo "List of devices attached"
   cat "${FAKE_ADB_DEVICES:?}" 2>/dev/null
@@ -25,6 +28,9 @@ case "$1" in
     shift; [ "$1" = "-r" ] && shift
     [ -f "$1" ] && echo "Performing Streamed Install" && echo "Success" && exit 0
     echo "adb: failed to stat $1"; exit 1 ;;
+  exec-out)
+    [ "$2 $3" = "screencap -p" ] && cat "$dir/screen.png" && exit 0
+    exit 1 ;;
   shell) shift ;;
 esac
 cmd="$*"
@@ -40,8 +46,11 @@ case "$cmd" in
     scid="$(echo "$cmd" | sed -n 's/.*scid=\([0-9a-f]*\).*/\1/p')"
     exec node "$here/fake-scrcpy.mjs" "$(cat "$state/scrcpy_$scid.port")" ;;
   "input "*) exit 0 ;;
-  "am force-stop "*) exit 0 ;;
-  "monkey "*) echo "Events injected: 1" ;;
+  "ps -A -o NAME") echo "NAME"; cat "$running" ;;
+  "logcat -b crash -d -t 200") cat "$dir/logcat-crash.txt" ;;
+  "logcat -d -t 400 '*:E'") echo "11-03 21:02:10.000  4321  4321 E ExampleApp: something failed" ;;
+  "am force-stop "*) pkg="${cmd#am force-stop }"; grep -vx "$pkg" "$running" > "$running.tmp"; mv "$running.tmp" "$running" ;;
+  "monkey -p "*) pkg="$(echo "$cmd" | awk '{print $3}')"; grep -qx "$pkg" "$running" || echo "$pkg" >> "$running"; echo "Events injected: 1" ;;
   "am start "*) echo "Starting: Intent { act=android.intent.action.VIEW }" ;;
   "pm clear "*) echo "Success" ;;
   *) echo "fake-adb: unsupported: $cmd" >&2; exit 1 ;;

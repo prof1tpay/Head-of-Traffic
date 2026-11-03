@@ -36,3 +36,11 @@ export function adbExec(adbPath = process.env.ADB_PATH ?? "adb") {
     return stdout;
   };
 }
+
+/** То же, но stdout как Buffer — для бинарного вывода (`exec-out screencap -p`). */
+export function adbExecBuffer(adbPath = process.env.ADB_PATH ?? "adb") {
+  return async (serial: string, args: string[], timeoutMs: number): Promise<Buffer> => {
+    const { stdout } = await run(adbPath, ["-s", serial, ...args], { timeout: timeoutMs, maxBuffer: 32 * 1024 * 1024, encoding: "buffer" });
+    return stdout;
+  };
+}

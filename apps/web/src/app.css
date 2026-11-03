@@ -80,3 +80,30 @@ legend { font-size: 13px; color: var(--muted); }
   .content { padding: 16px; }
   .table { display: block; overflow-x: auto; }
 }
+
+/* M4: инциденты, аварийная остановка */
+.badge.error { background: var(--error); color: #fff; }
+.seg { display: inline-flex; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.seg button { border: 0; border-radius: 0; background: transparent; }
+.seg button.on { background: color-mix(in srgb, var(--primary) 22%, transparent); }
+.incidents { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.incidents li { display: grid; gap: 2px; }
+.incident-card { border-color: color-mix(in srgb, var(--error) 50%, var(--line)); }
+.run { border-top: 1px solid var(--line); padding-top: 8px; margin-top: 8px; }
+.run:first-of-type { border-top: 0; margin-top: 0; padding-top: 0; }
+.attempts { margin: 6px 0 0; padding-left: 20px; display: grid; gap: 4px; font-size: 14px; }
+.dossier-grid { display: grid; grid-template-columns: minmax(160px, 260px) 1fr; gap: 16px; align-items: start; }
+.dossier-grid img { width: 100%; border-radius: 12px; border: 1px solid var(--line); }
+.dossier-grid figure { margin: 0; }
+.logcat { margin: 0; max-height: 360px; overflow: auto; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; white-space: pre-wrap; word-break: break-word; }
+.watched { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.emergency { position: relative; padding: 10px; }
+.emergency .stop { width: 100%; background: var(--error); border-color: var(--error); color: #fff; font-weight: 700; letter-spacing: .02em; }
+.em-panel { position: absolute; left: 10px; bottom: 54px; width: 280px; display: grid; gap: 8px; z-index: 10; box-shadow: 0 12px 32px rgba(0, 0, 0, .35); }
+.em-panel button { text-align: left; }
+.emergency-banner { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; padding: 10px 14px; margin-bottom: 16px; border-radius: var(--radius); background: color-mix(in srgb, var(--error) 18%, var(--surface)); border: 1px solid var(--error); }
+.em-item { display: inline-flex; gap: 8px; align-items: center; }
+@media (max-width: 900px) {
+  .dossier-grid { grid-template-columns: 1fr; }
+  .em-panel { position: static; width: auto; }
+}

@@ -40,6 +40,8 @@ export class AgentHub extends EventEmitter {
       if (msg.t === "result") void this.result(hostId, msg);
       else if (msg.t === "stream_error") this.screens?.agentError(msg.sid, msg.reason);
     });
+    // Новый агент сразу узнаёт, не нажата ли аварийная остановка «всё».
+    void this.db.query(`SELECT 1 FROM kill_switch WHERE name='all' AND active`).then((r) => { if (r.rowCount) this.sendTo(hostId, { t: "halt", on: true }); });
     ws.on("close", () => {
       if (this.agents.get(hostId) !== ws) return;
       this.agents.delete(hostId);
@@ -48,6 +50,8 @@ export class AgentHub extends EventEmitter {
     });
     void this.flush(hostId);
   }
+
+  broadcast(msg: ToAgent) { for (const h of this.agents.keys()) this.sendTo(h, msg); }
 
   sendTo(hostId: string, msg: ToAgent): boolean {
     const ws = this.agents.get(hostId);
@@ -108,6 +112,11 @@ export class ScreenHub {
 
   async addViewer(device: { id: string; serial: string; host_id: string }, ws: WebSocket, user: { id: string; role: string }) {
     const actor = `${user.role}:${user.id}`;
+    const stop = await this.db.query(`SELECT 1 FROM kill_switch WHERE name IN ('all','streams') AND active`);
+    if (stop.rowCount) {
+      send(ws, { t: "status", state: "error", reason: "аварийная остановка: трансляции выключены" });
+      return ws.close(1013, "emergency stop");
+    }
     let s = this.byDevice.get(device.id);
     if (!s) {
       if (!this.agents.isConnected(device.host_id)) {
@@ -196,5 +205,5 @@ export class ScreenHub {
     if (state === "error") this.log.warn({ deviceId: s.deviceId, reason }, "screen stream ended");
   }
 
-  closeAll() { for (const s of [...this.byDevice.values()]) this.end(s, "stopped", "сервер останавливается"); }
+  closeAll(reason = "сервер останавливается") { for (const s of [...this.byDevice.values()]) this.end(s, "stopped", reason); }
 }
