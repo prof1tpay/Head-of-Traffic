@@ -1,0 +1,15 @@
+/* Дизайн-токены из Blueprint, раздел G */
+:root, :root[data-theme="dark"] {
+  --bg: #21232e; --surface: #2a2d3a; --text: #e6edf7; --muted: #9aa4b5;
+  --primary: #105bff; --accent: #e6edf7; --ok: #3fb950; --warn: #d29922; --error: #f85149;
+}
+:root[data-theme="light"] {
+  --bg: #f5f7fb; --surface: #ffffff; --text: #1b2130; --muted: #5b6577;
+  --primary: #105bff; --accent: #2f3b52; --ok: #1a7f37; --warn: #9a6700; --error: #cf222e;
+}
+@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) {
+  --bg: #f5f7fb; --surface: #ffffff; --text: #1b2130; --muted: #5b6577; --accent: #2f3b52; --ok: #1a7f37; --warn: #9a6700; --error: #cf222e;
+} }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.5 system-ui, -apple-system, sans-serif; }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }

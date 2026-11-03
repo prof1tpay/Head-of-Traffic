@@ -1,0 +1,30 @@
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+
+const run = promisify(execFile);
+
+export interface AdbDevice { serial: string; adbState: string }
+
+/** Разбор `adb devices`: строки "<serial>\t<state>". */
+export function parseAdbDevices(stdout: string): AdbDevice[] {
+  return stdout
+    .split("\n")
+    .slice(1)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => {
+      const [serial, adbState] = l.split(/\s+/);
+      return { serial: serial ?? "", adbState: adbState ?? "unknown" };
+    })
+    .filter((d) => d.serial.length > 0);
+}
+
+/** null = adb недоступен (не «0 устройств»): UI покажет «нет данных», а не «всё ок». */
+export async function listDevices(adbPath = process.env.ADB_PATH ?? "adb"): Promise<AdbDevice[] | null> {
+  try {
+    const { stdout } = await run(adbPath, ["devices"], { timeout: 10_000 });
+    return parseAdbDevices(stdout);
+  } catch {
+    return null;
+  }
+}
