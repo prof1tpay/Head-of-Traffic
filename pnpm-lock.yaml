@@ -88,6 +88,15 @@ importers:
 
   apps/web:
     dependencies:
+      '@fontsource-variable/cormorant':
+        specifier: 5.2.5
+        version: 5.2.5
+      '@fontsource-variable/inter-tight':
+        specifier: 5.2.5
+        version: 5.2.5
+      '@fontsource-variable/jetbrains-mono':
+        specifier: 5.2.5
+        version: 5.2.5
       react:
         specifier: 18.3.1
         version: 18.3.1
@@ -516,6 +525,15 @@ packages:
 
   '@fastify/websocket@11.3.6':
     resolution: {integrity: sha512-5Hg0mokH6vcDc7s0CHtlhuHdcbknFDUE3bGY4IM4Pn+2YQbS5XGztMBxsgYvCODWz6P+fOYxcwxnUnBXjd0NbA==}
+
+  '@fontsource-variable/cormorant@5.2.5':
+    resolution: {integrity: sha512-ayFKlIkpbZ7qopVw+VFLs6Gg02rGlgnPNmTt7nsilNfe3wdG1Qhz8XGj7bnOQa3xkU75rPrN4PtXVtC4lN/eGg==}
+
+  '@fontsource-variable/inter-tight@5.2.5':
+    resolution: {integrity: sha512-f7WqR3BQ7YmWT+3i1bR1mqQ1FoIDCfmwKRTENEARFRtkhhR4JPxzF+rB3T75AjZ+dTjIx/nO47LOQDLFWAwJWA==}
+
+  '@fontsource-variable/jetbrains-mono@5.2.5':
+    resolution: {integrity: sha512-G3sN1xq1moZd0JL+hFaA4MEdsiQS+JXC/z7m+EqA5/Fzn5CQlXGUaaNKFGQdDsFuLTnCfW0KOOSWHjygNfjEPw==}
 
   '@grammyjs/types@5.0.0':
     resolution: {integrity: sha512-iq1Qrq1iPKkB8yAa0qSuIURMZOCuqTY5pWy5gHpCeL1oQ+GPadGhw/cDTVE8waJwuCzacUzuIjRv1sESvk7u7A==}
@@ -1811,6 +1829,12 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  '@fontsource-variable/cormorant@5.2.5': {}
+
+  '@fontsource-variable/inter-tight@5.2.5': {}
+
+  '@fontsource-variable/jetbrains-mono@5.2.5': {}
 
   '@grammyjs/types@5.0.0': {}
 

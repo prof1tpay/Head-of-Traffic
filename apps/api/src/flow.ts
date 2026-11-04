@@ -21,6 +21,14 @@ export async function pulse(db: pg.Pool, router: ModelRouter) {
     ),
     db.query(`SELECT coalesce(max(id),0)::bigint AS id FROM event`),
   ]);
+  // Для состояний Шефа «передаёт агентам / выполняет / завершил» — только реальные действия из таблицы action.
+  const [work, chiefActs, hostDev] = await Promise.all([
+    db.query(`SELECT count(*) FILTER (WHERE status='queued')::int AS queued, count(*) FILTER (WHERE status='sent')::int AS sent
+                FROM action WHERE status IN ('queued','sent') AND type <> 'input'`),
+    db.query(`SELECT id, type, status, device_ids AS "deviceIds", created_at AS "createdAt", updated_at AS "updatedAt"
+                FROM action WHERE actor LIKE 'chief:%' AND updated_at > now() - interval '2 minutes' ORDER BY updated_at DESC LIMIT 8`),
+    db.query(`SELECT host_id AS "hostId", state, count(*)::int AS n FROM device WHERE state <> 'retired' GROUP BY 1, 2`),
+  ]);
   const devices = Object.fromEntries(dev.rows.map((r) => [r.state, r.n])) as Record<string, number>;
   const problem = (devices.degraded ?? 0) + (devices.offline ?? 0) + (devices.incident ?? 0);
   const a = last.rows[0];
@@ -36,6 +44,10 @@ export async function pulse(db: pg.Pool, router: ModelRouter) {
       proposals: (a.proposed_actions as { raw: { type?: string }; decision: string }[]).map((p) => ({ type: p.raw?.type ?? "?", decision: p.decision })),
     } : null,
     lastEventId: Number(maxEv.rows[0].id),
+    work: work.rows[0] as { queued: number; sent: number },
+    chiefActions: chiefActs.rows,
+    hostDevices: hostDev.rows,
+    serverTime: new Date().toISOString(),
   };
 }
 

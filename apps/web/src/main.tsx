@@ -22,8 +22,8 @@ import { ThemeProvider, useTheme } from "./theme";
 import { CommandPalette } from "./ui/CommandPalette";
 import { Icon } from "./ui/Icon";
 import { NAV } from "./ui/nav";
-import { ShellCtx, useSphereLabel } from "./ui/shell";
-import { Sphere } from "./ui/Sphere";
+import { ChiefCore } from "./chief/ChiefCore";
+import { ShellCtx, useChief } from "./ui/shell";
 import "./tokens.css";
 import "./app.css";
 
@@ -135,10 +135,10 @@ function SideBar({ head, collapsed, setCollapsed, emergency }: { head: string; c
   );
 }
 
-/** Сфера в углу и выдвижной чат. Состояние сферы — из реальных данных (см. sphereMode). */
+/** Ядро Шефа в углу и выдвижной чат. Состояние — из реальных данных (deriveChiefState). */
 function SphereDock({ open, setOpen, hidden }: { open: boolean; setOpen: (v: boolean) => void; hidden: boolean }) {
   const L = useL();
-  const { mode, label } = useSphereLabel();
+  const { state, name } = useChief();
   const panel = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   useEffect(() => {
@@ -154,15 +154,19 @@ function SphereDock({ open, setOpen, hidden }: { open: boolean; setOpen: (v: boo
       {open && (
         <aside className="drawer" ref={panel} role="dialog" aria-modal="false" aria-label={L.sphere.drawer}>
           <div className="drawer-head">
-            <Sphere mode={mode} size={36} label={label} />
-            <div className="drawer-title"><h2>{L.sphere.drawer}</h2><span className="small muted" aria-live="polite">{label}</span></div>
+            <ChiefCore state={state} size={40} label={name} quality={1.4} />
+            <div className="drawer-title"><h2>{L.sphere.drawer}</h2><span className="small muted" aria-live="polite">{name}</span></div>
             <button className="icon-btn" onClick={() => setOpen(false)} aria-label={L.common.close}><Icon name="close" /></button>
           </div>
           <ChiefChat compact autoFocus />
           <a className="small drawer-foot" href="#/chief" onClick={() => setOpen(false)}>{L.sphere.fullPage} →</a>
         </aside>
       )}
-      {!open && <div className="sphere-dock"><Sphere mode={mode} size={72} label={`${L.sphere.open}. ${label}`} onClick={() => setOpen(true)} /></div>}
+      {!open && (
+        <button type="button" className="sphere-dock" data-state={state} onClick={() => setOpen(true)} aria-label={`${L.sphere.open}. ${name}`} title={`${L.sphere.open}. ${name}`}>
+          <ChiefCore state={state} size={64} label={name} quality={1.3} />
+        </button>
+      )}
     </>
   );
 }

@@ -1,107 +1,137 @@
 /*
- * Дизайн-токены (Blueprint G). Единственное место в интерфейсе, где задаются цвета:
- * тест test/tokens.test.ts проверяет контраст WCAG AA, а test/hardcoded.test.ts — что цветов нигде больше нет.
- *
- * Фон #21232E и Primary #105BFF — утверждённые; акцент ледяной #E6EDF7 (в светлой теме — #2F3B52).
- * Primary как цвет ТЕКСТА на тёмном фоне не проходит AA (2.4:1), поэтому ссылки в тёмной теме — --link (светлее),
- * а #105BFF остаётся для заливок (кнопки с белым текстом — 6.6:1).
+ * Phone Farm OS — дизайн-токены (Gothic Luxury / Freedom / Power).
+ * Тёмная тема — основная: графит, серебро, белый свет. Цвет — только как смысл (норма / внимание / авария).
+ * Светлая — «известняк и фарфор»: тот же язык днём. Зал Шефа и экран входа всегда тёмные (.force-dark): это сцена.
+ * Контраст текстовых пар ≥ 4.5:1, границ и фокуса ≥ 3:1 — проверяет test/tokens.test.ts.
  */
-:root, :root[data-theme="dark"] {
+@import "@fontsource-variable/cormorant/index.css";
+@import "@fontsource-variable/inter-tight/index.css";
+@import "@fontsource-variable/jetbrains-mono/index.css";
+
+:root, :root[data-theme="dark"], .force-dark {
   color-scheme: dark;
-  --bg: #21232E;
-  --bg-sunken: #1A1C25;
-  --surface: #2A2D3A;
-  --surface-2: #323646;
-  --surface-hover: #383C4E;
-  --line: #3A3F52;
-  --line-strong: #828AA0;
-  --text: #E6EDF7;
-  --muted: #A6AFC0;
-  --primary: #105BFF;
-  --primary-hover: #0B4EE0;
-  --on-primary: #FFFFFF;
-  --link: #8AAEFF;
-  --accent: #E6EDF7;
-  --ok: #4CC264;
-  --warn: #E0A93D;
-  --error: #FF8A82;
-  --info: #8AAEFF;
-  --focus: #8AAEFF;
-  --overlay: rgba(9, 11, 17, 0.62);
-  --grid-dot: rgba(230, 237, 247, 0.07);
-  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.35);
-  --shadow-2: 0 16px 40px rgba(0, 0, 0, 0.45);
-  --glow-primary: rgba(16, 91, 255, 0.45);
-  --sphere-idle: #E6EDF7;
-  --sphere-think: #3D7BFF;
-  --sphere-propose: #8AAEFF;
-  --sphere-wait: #E0A93D;
-  --sphere-alarm: #FF8A82;
-  --sphere-off: #6E768C;
+  --bg: #08090C;
+  --bg-sunken: #050608;
+  --surface: #101217;
+  --surface-2: #15181E;
+  --surface-hover: #1C2028;
+  --line: #22262F;
+  --line-strong: #6C7383;
+  --text: #ECEEF2;
+  --muted: #9AA1AE;
+  --primary: #E6E9EE;
+  --primary-hover: #FFFFFF;
+  --on-primary: #0A0B0E;
+  --link: #C3CFE6;
+  --accent: #F4F6FA;
+  --ok: #86C3A0;
+  --warn: #DDAE62;
+  --error: #F2867A;
+  --info: #A5B7DE;
+  --focus: #F4F6FA;
+  --light: #FFFFFF;
+  --silver: #C9CED8;
+  --chamber-glow: #8FA3C8;
+  --overlay: rgba(4, 5, 7, 0.72);
+  --grid-dot: rgba(236, 238, 242, 0.06);
+  --hairline: rgba(236, 238, 242, 0.08);
+  --hairline-strong: rgba(236, 238, 242, 0.16);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.055), rgba(255, 255, 255, 0) 38%);
+  --metal-edge: linear-gradient(160deg, rgba(255, 255, 255, 0.28), rgba(255, 255, 255, 0.04) 30%, rgba(255, 255, 255, 0.02) 70%, rgba(255, 255, 255, 0.14));
+  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.03) inset, 0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-2: 0 24px 64px rgba(0, 0, 0, 0.6), 0 2px 8px rgba(0, 0, 0, 0.4);
+  --glow-primary: rgba(200, 214, 245, 0.35);
+  --sphere-idle: #C9D1DE;
+  --sphere-think: #E9EEFA;
+  --sphere-propose: #F4F6FA;
+  --sphere-wait: #DDAE62;
+  --sphere-alarm: #F2867A;
+  --sphere-off: #4A505C;
 }
 
 :root[data-theme="light"] {
   color-scheme: light;
-  --bg: #F5F7FB;
-  --bg-sunken: #EBEFF6;
-  --surface: #FFFFFF;
-  --surface-2: #F3F5FA;
-  --surface-hover: #ECF0F8;
-  --line: #E1E6EF;
-  --line-strong: #7A8397;
-  --text: #1B2130;
-  --muted: #535E72;
-  --primary: #105BFF;
-  --primary-hover: #0047E0;
-  --on-primary: #FFFFFF;
-  --link: #0F52E6;
-  --accent: #2F3B52;
-  --ok: #17722F;
-  --warn: #8F5F00;
-  --error: #C4202B;
-  --info: #0F52E6;
-  --focus: #105BFF;
-  --overlay: rgba(20, 24, 35, 0.38);
-  --grid-dot: rgba(47, 59, 82, 0.1);
-  --shadow-1: 0 1px 2px rgba(27, 33, 48, 0.08);
-  --shadow-2: 0 16px 40px rgba(27, 33, 48, 0.16);
-  --glow-primary: rgba(16, 91, 255, 0.25);
-  --sphere-idle: #2F3B52;
-  --sphere-think: #105BFF;
-  --sphere-propose: #0F52E6;
-  --sphere-wait: #8F5F00;
-  --sphere-alarm: #C4202B;
-  --sphere-off: #A3ABBB;
+  --bg: #ECEBE6;
+  --bg-sunken: #E3E1DB;
+  --surface: #F7F6F2;
+  --surface-2: #F0EFEA;
+  --surface-hover: #E8E6E0;
+  --line: #D4D1C8;
+  --line-strong: #7A776F;
+  --text: #15161A;
+  --muted: #545760;
+  --primary: #17181C;
+  --primary-hover: #000000;
+  --on-primary: #F7F6F2;
+  --link: #2B3B60;
+  --accent: #1D1F25;
+  --ok: #2E6A45;
+  --warn: #775110;
+  --error: #A1271D;
+  --info: #2D4B85;
+  --focus: #15161A;
+  --light: #17181C;
+  --silver: #6E6B64;
+  --chamber-glow: #8FA3C8;
+  --overlay: rgba(30, 30, 28, 0.42);
+  --grid-dot: rgba(21, 22, 26, 0.08);
+  --hairline: rgba(21, 22, 26, 0.09);
+  --hairline-strong: rgba(21, 22, 26, 0.18);
+  --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 40%);
+  --metal-edge: linear-gradient(160deg, rgba(21, 22, 26, 0.18), rgba(21, 22, 26, 0.05) 30%, rgba(21, 22, 26, 0.03) 70%, rgba(21, 22, 26, 0.12));
+  --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 1px 2px rgba(30, 28, 24, 0.08);
+  --shadow-2: 0 24px 60px rgba(30, 28, 24, 0.16), 0 2px 8px rgba(30, 28, 24, 0.08);
+  --glow-primary: rgba(23, 24, 28, 0.18);
+  --sphere-idle: #4A4E58;
+  --sphere-think: #17181C;
+  --sphere-propose: #17181C;
+  --sphere-wait: #775110;
+  --sphere-alarm: #A1271D;
+  --sphere-off: #A9A69E;
 }
 
-/* «Как в системе»: без атрибута data-theme светлая тема включается по настройке macOS. */
 @media (prefers-color-scheme: light) {
   :root:not([data-theme]) {
     color-scheme: light;
-    --bg: #F5F7FB; --bg-sunken: #EBEFF6; --surface: #FFFFFF; --surface-2: #F3F5FA; --surface-hover: #ECF0F8;
-    --line: #E1E6EF; --line-strong: #7A8397; --text: #1B2130; --muted: #535E72;
-    --primary: #105BFF; --primary-hover: #0047E0; --on-primary: #FFFFFF; --link: #0F52E6; --accent: #2F3B52;
-    --ok: #17722F; --warn: #8F5F00; --error: #C4202B; --info: #0F52E6; --focus: #105BFF;
-    --overlay: rgba(20, 24, 35, 0.38); --grid-dot: rgba(47, 59, 82, 0.1);
-    --shadow-1: 0 1px 2px rgba(27, 33, 48, 0.08); --shadow-2: 0 16px 40px rgba(27, 33, 48, 0.16); --glow-primary: rgba(16, 91, 255, 0.25);
-    --sphere-idle: #2F3B52; --sphere-think: #105BFF; --sphere-propose: #0F52E6; --sphere-wait: #8F5F00; --sphere-alarm: #C4202B; --sphere-off: #A3ABBB;
+    --bg: #ECEBE6; --bg-sunken: #E3E1DB; --surface: #F7F6F2; --surface-2: #F0EFEA; --surface-hover: #E8E6E0;
+    --line: #D4D1C8; --line-strong: #7A776F; --text: #15161A; --muted: #545760;
+    --primary: #17181C; --primary-hover: #000000; --on-primary: #F7F6F2; --link: #2B3B60; --accent: #1D1F25;
+    --ok: #2E6A45; --warn: #775110; --error: #A1271D; --info: #2D4B85; --focus: #15161A;
+    --light: #17181C; --silver: #6E6B64; --chamber-glow: #8FA3C8;
+    --overlay: rgba(30, 30, 28, 0.42); --grid-dot: rgba(21, 22, 26, 0.08);
+    --hairline: rgba(21, 22, 26, 0.09); --hairline-strong: rgba(21, 22, 26, 0.18);
+    --sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.7), rgba(255, 255, 255, 0) 40%);
+    --metal-edge: linear-gradient(160deg, rgba(21, 22, 26, 0.18), rgba(21, 22, 26, 0.05) 30%, rgba(21, 22, 26, 0.03) 70%, rgba(21, 22, 26, 0.12));
+    --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.8) inset, 0 1px 2px rgba(30, 28, 24, 0.08);
+    --shadow-2: 0 24px 60px rgba(30, 28, 24, 0.16), 0 2px 8px rgba(30, 28, 24, 0.08);
+    --glow-primary: rgba(23, 24, 28, 0.18);
+    --sphere-idle: #4A4E58; --sphere-think: #17181C; --sphere-propose: #17181C; --sphere-wait: #775110; --sphere-alarm: #A1271D; --sphere-off: #A9A69E;
   }
 }
 
+/* Общие токены: типографика, шкалы, движение */
 :root {
-  --font: ui-sans-serif, -apple-system, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
-  --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
-  --fs-xs: 12px; --fs-sm: 13px; --fs-base: 15px; --fs-lg: 17px; --fs-xl: 22px; --fs-2xl: 30px; --fs-hero: 46px;
-  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px;
-  --r-sm: 6px; --r-md: 10px; --r-lg: 14px; --r-xl: 20px; --r-full: 999px;
-  --dur-1: 120ms; --dur-2: 220ms; --dur-3: 420ms; --dur-4: 700ms;
-  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
-  --sidebar: 232px; --sidebar-collapsed: 64px; --topbar: 56px;
+  --font: "Inter Tight Variable", ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+  --font-display: "Cormorant Variable", "Cormorant", "Iowan Old Style", Georgia, serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, "SF Mono", Menlo, monospace;
+  --fs-xs: 11.5px; --fs-sm: 13px; --fs-base: 14.5px; --fs-lg: 16.5px; --fs-xl: 24px; --fs-2xl: 34px; --fs-3xl: 48px; --fs-hero: 64px;
+  --tracking-eyebrow: 0.2em;
+  --sp-1: 4px; --sp-2: 8px; --sp-3: 12px; --sp-4: 16px; --sp-5: 20px; --sp-6: 24px; --sp-8: 32px; --sp-10: 40px; --sp-12: 56px;
+  --r-sm: 4px; --r-md: 8px; --r-lg: 12px; --r-xl: 18px; --r-full: 999px;
+  /* Движение: быстрые отклики, неторопливые входы, «дыхание» — минуты, а не секунды */
+  --dur-1: 140ms; --dur-2: 260ms; --dur-3: 520ms; --dur-4: 900ms; --dur-5: 1600ms;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --sidebar: 248px; --sidebar-collapsed: 68px; --topbar: 60px;
 }
 
-* { box-sizing: border-box; }
 html, body { margin: 0; }
-body { background: var(--bg); color: var(--text); font: var(--fs-base)/1.5 var(--font); -webkit-font-smoothing: antialiased; }
+body {
+  background: var(--bg); color: var(--text); font: 400 var(--fs-base)/1.55 var(--font);
+  font-feature-settings: "ss01", "cv11"; -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+.force-dark { color: var(--text); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 1ms !important; animation-iteration-count: 1 !important; transition-duration: 1ms !important; scroll-behavior: auto !important; }
 }

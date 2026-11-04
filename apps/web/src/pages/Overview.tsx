@@ -3,8 +3,9 @@ import { api, type IncidentRow, type Trace } from "../api";
 import { useL } from "../i18n";
 import { usePulse } from "../pulse";
 import { Card, Empty, PageHead, Stat, useAgo } from "../ui/kit";
-import { useShell, useSphereLabel } from "../ui/shell";
-import { Sphere } from "../ui/Sphere";
+import { ChiefCore } from "../chief/ChiefCore";
+import { useChief, useShell } from "../ui/shell";
+import { stripRefs } from "./Chief";
 import { TraceCanvas } from "./Flow";
 import { IncidentList } from "./Incidents";
 
@@ -16,7 +17,7 @@ export function OverviewPage() {
   const ago = useAgo();
   const { pulse } = usePulse();
   const { openChat } = useShell();
-  const { mode, label } = useSphereLabel();
+  const { state, name, desc } = useChief();
   const [summary, setSummary] = useState<Summary | null | undefined>(undefined);
   const [incidents, setIncidents] = useState<IncidentRow[]>([]);
   const [traces, setTraces] = useState<Trace[]>([]);
@@ -38,19 +39,26 @@ export function OverviewPage() {
   return (
     <>
       <PageHead title={L.overview.title} icon="overview" />
-      <section className="hero card">
-        <Sphere mode={mode} size={200} label={label} />
+      <section className="hero force-dark" data-core-host>
+        <div className="hero-arches" aria-hidden="true" />
+        <a href="#/chief" className="hero-core" aria-label={`${L.nav.chief}: ${name}`}>
+          <ChiefCore state={state} size={240} label={name} interactive />
+        </a>
         <div className="hero-text">
-          <h2>{L.overview.chief}</h2>
-          <p className="hero-state" aria-live="polite">{label}</p>
+          <span className="eyebrow">{L.chamber.eyebrow}</span>
+          <h2 className="display hero-state" aria-live="polite">{name}</h2>
+          <p className="hero-desc">{desc}</p>
           {summary === undefined ? <p className="muted">{L.common.loading}</p>
             : summary ? (
               <>
                 <p className="small muted">{L.overview.summaryAt(ago(summary.ts))}{summary.ai ? "" : ` · ${L.overview.onlyNumbers}`}</p>
-                <pre className="summary hero-summary">{summary.text}</pre>
+                <pre className="summary hero-summary">{stripRefs(summary.text)}</pre>
               </>
             ) : <p className="muted small">{L.overview.noSummary}</p>}
-          <button className="primary" onClick={openChat}>{L.overview.ask}</button>
+          <div className="row">
+            <button className="primary" onClick={openChat}>{L.overview.ask}</button>
+            <a className="btn-link" href="#/chief">{L.sphere.fullPage} →</a>
+          </div>
         </div>
       </section>
 

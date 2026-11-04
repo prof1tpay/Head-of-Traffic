@@ -76,6 +76,10 @@ export interface Pulse {
   emergency: string[];
   lastAdvice: { id: string; ts: string; kind: string; trigger: string; text: string; proposals: { type: string; decision: string }[] } | null;
   lastEventId: number;
+  work: { queued: number; sent: number };
+  chiefActions: { id: string; type: string; status: string; deviceIds: string[]; createdAt: string; updatedAt: string }[];
+  hostDevices: { hostId: string; state: string; n: number }[];
+  serverTime: string;
 }
 
 export type FlowNodeKind = "source" | "chief" | "gate" | "human" | "agent";

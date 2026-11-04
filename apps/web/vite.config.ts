@@ -10,11 +10,13 @@ const api = { "/api": { target: "http://127.0.0.1:7300", ws: true, rewrite: (p: 
  */
 const CSP = [
   "default-src 'self'", "script-src 'self'", "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
-  "connect-src 'self' ws: wss:", "font-src 'self'", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
+  "connect-src 'self' ws: wss:", "font-src 'self' data:", "object-src 'none'", "base-uri 'none'", "form-action 'self'", "frame-ancestors 'none'",
 ].join("; ");
 
 export default defineConfig({
   plugins: [react()],
+  // lab.html — дизайн-лаборатория (Visual Capability Test), отдельная страница рядом с продуктом.
+  build: { rollupOptions: { input: { main: "index.html", lab: "lab.html" } } },
   server: { host: "127.0.0.1", port: 7301, proxy: api },
   preview: {
     host: "127.0.0.1", port: 7301, proxy: api,

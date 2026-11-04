@@ -1,6 +1,5 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { api, type Pulse } from "./api";
-import type { SphereMode } from "./ui/Sphere";
 
 /** Единый «пульс» системы для верхней строки, сферы и обзора — опрос /v1/pulse раз в 2.5 с (пауза при скрытой вкладке). */
 const Ctx = createContext<{ pulse: Pulse | null; error: boolean; refresh: () => void }>({ pulse: null, error: false, refresh: () => {} });
@@ -18,13 +17,3 @@ export function PulseProvider({ children }: { children: ReactNode }) {
 }
 
 export const usePulse = () => useContext(Ctx);
-
-/** Состояние сферы по фактам: приоритет как в Blueprint G (недоступен > думает > предлагает > тревога > ждёт > покой). */
-export function sphereMode(p: Pulse | null): SphereMode {
-  if (!p || !p.chief.available) return "off";
-  if (p.chief.thinking) return "thinking";
-  if (p.lastAdvice && p.lastAdvice.proposals.length && Date.now() - Date.parse(p.lastAdvice.ts) < 30_000) return "proposing";
-  if (p.incidents.high > 0) return "alarm";
-  if (p.waiting > 0) return "waiting";
-  return "idle";
-}

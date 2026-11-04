@@ -1,9 +1,12 @@
-import { Fragment, useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { api, type Device } from "../api";
-import { fmtMoney, useL } from "../i18n";
+import { fmtMoney, fmtTime, useL, useLang } from "../i18n";
 import type { Dict } from "../i18n/ru";
 import { usePulse } from "../pulse";
-import { Card, PageHead, useAgo } from "../ui/kit";
+import { Chamber, type ChamberFlow, type ChamberNode } from "../chief/Chamber";
+import { useChief } from "../ui/shell";
+import type { Trace } from "../api";
+import { Card, useAgo } from "../ui/kit";
 
 export interface Ref { token: string; kind: string; id: string; label: string }
 export interface Proposal { raw: { type?: string; reason?: string }; decision: string; reason: string; actionId?: string }
@@ -25,6 +28,9 @@ export function WithRefs({ text, refs }: { text: string; refs: Ref[] }) {
     </>
   );
 }
+
+/** Служебные метки фактов [D-…]/[I-…]/[E…] убираем там, где показываем текст без ссылок (сводка, превью). */
+export const stripRefs = (t: string) => t.replace(/ ?\[[A-Z]-?[0-9a-z-]+\]/g, "").replace(/[ \t]{2,}/g, " ").trim();
 
 /** Причины отказа Gate — на языке интерфейса (сам Gate пишет их в журнал на английском, как есть). */
 export function gateReason(L: Dict, r: string): string {
@@ -69,7 +75,8 @@ export function ChiefChat({ compact = false, autoFocus = false }: { compact?: bo
   const end = useRef<HTMLDivElement>(null);
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => { void api<{ messages: Msg[] }>("/v1/chief/history").then((h) => setMessages(h.messages)).catch((e) => setMsg(e.message)); }, []);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [messages.length, pending]);
+  // Прокручиваем только ленту чата — не всё окно (иначе страница Шефа открывалась бы прокрученной вниз).
+  useEffect(() => { const log = end.current?.parentElement; if (log) log.scrollTop = log.scrollHeight; }, [messages.length, pending]);
   useEffect(() => { if (autoFocus) input.current?.focus(); }, [autoFocus]);
 
   const send = async (e: React.FormEvent) => {
@@ -135,22 +142,72 @@ export function Budget({ spent, budget }: { spent: number; budget: number }) {
   );
 }
 
+interface Ev { id: number; ts: string; actor_name: string; type: string }
+const EVENT_PREFIX = ["chief.", "gate.", "action.", "incident.", "runbook.", "emergency."];
+
+/**
+ * Страница Шефа — главная сцена продукта. Зал (WebGL-ядро в перспективе арок) показывает реальное состояние,
+ * реальных агентов и реальные передачи задач; поверх — текст, который можно прочитать и с клавиатуры.
+ * Ниже — рабочие инструменты: разговор, сводка, заметки.
+ */
 export function ChiefPage() {
   const L = useL();
+  const { lang } = useLang();
   const ago = useAgo();
+  const { pulse } = usePulse();
+  const chief = useChief();
   const [status, setStatus] = useState<Status | null>(null);
   const [notes, setNotes] = useState<Note[]>([]);
   const [devices, setDevices] = useState<Device[]>([]);
+  const [events, setEvents] = useState<Ev[]>([]);
+  const [trace, setTrace] = useState<Trace | null>(null);
   const [note, setNote] = useState({ text: "", deviceId: "" });
   const [msg, setMsg] = useState("");
 
   useEffect(() => {
-    void Promise.all([api<Status>("/v1/chief/status"), api<{ notes: Note[] }>("/v1/chief/notes"), api<{ devices: Device[] }>("/v1/devices")])
-      .then(([s, n, d]) => { setStatus(s); setNotes(n.notes); setDevices(d.devices); }).catch((e) => setMsg(e.message));
-    // Статус Шефа живой: аварийная остановка или исчерпанный бюджет видны без перезагрузки страницы.
-    const t = setInterval(() => api<Status>("/v1/chief/status").then(setStatus).catch(() => {}), 5_000);
+    void Promise.all([api<Status>("/v1/chief/status"), api<{ notes: Note[] }>("/v1/chief/notes")])
+      .then(([s, n]) => { setStatus(s); setNotes(n.notes); }).catch((e) => setMsg(e.message));
+    const live = () => {
+      void api<Status>("/v1/chief/status").then(setStatus).catch(() => {});
+      void api<{ devices: Device[] }>("/v1/devices").then((d) => setDevices(d.devices)).catch(() => {});
+      void api<{ events: Ev[] }>("/v1/events?limit=60").then((r) => setEvents(r.events.filter((e) => EVENT_PREFIX.some((p) => e.type.startsWith(p))).slice(0, 5))).catch(() => {});
+      void api<{ traces: Trace[] }>("/v1/flow/traces?type=chief&limit=1").then((r) => setTrace(r.traces[0] ?? null)).catch(() => {});
+    };
+    live();
+    const t = setInterval(() => { if (!document.hidden) live(); }, 4_000);
     return () => clearInterval(t);
   }, []);
+
+  // Узлы сцены — только реальные участники: правила, человек, Policy Gate, агенты на Mac со своими телефонами.
+  const nodes: ChamberNode[] = useMemo(() => {
+    const p = pulse;
+    const list: ChamberNode[] = [
+      { id: "rules", kind: "rules", label: L.chamber.rules, detail: L.chamber.rulesDetail(p?.incidents.open ?? 0), tone: p?.incidents.high ? "error" : p?.incidents.open ? "warn" : "ok", href: "#/incidents" },
+      { id: "human", kind: "human", label: L.chamber.human, detail: L.chamber.humanDetail(p?.waiting ?? 0), tone: p?.waiting ? "warn" : "ok", href: "#/approvals" },
+      { id: "gate", kind: "gate", label: L.chamber.gate, detail: L.chamber.gateDetail(!!p?.emergency.length), tone: p?.emergency.length ? "error" : "ok", href: "#/flow" },
+    ];
+    const dup = (name: string) => (p?.hosts ?? []).filter((x) => x.name === name).length > 1;
+    for (const h of p?.hosts ?? []) {
+      const phones = devices.filter((d) => d.hostId === h.id && !["retired", "discovered"].includes(d.state)).map((d) => ({ state: d.state }));
+      list.push({ id: `host:${h.id}`, kind: "host", label: dup(h.name) ? `${h.name} · ${h.id}` : h.name, detail: L.chamber.hostDetail(h.online, h.adb_ok, phones.length), tone: !h.online ? "error" : !h.adb_ok ? "warn" : "ok", href: "#/map", phones });
+    }
+    return list;
+  }, [pulse, devices, L]);
+
+  // Импульсы — только по реальным событиям: совет Шефа (откуда пришёл вопрос) и путь его действий Gate → агент → назад.
+  const flows: ChamberFlow[] = useMemo(() => {
+    const out: ChamberFlow[] = [];
+    const a = pulse?.lastAdvice;
+    if (a) out.push({ key: `adv:${a.id}`, from: a.trigger === "auto" ? "rules" : "human", to: "core" });
+    const hostOf = (ids: string[]) => devices.find((d) => ids.includes(d.id))?.hostId;
+    for (const x of pulse?.chiefActions ?? []) {
+      out.push({ key: `${x.id}:gate`, from: "core", to: "gate" });
+      const h = hostOf(x.deviceIds);
+      if (h && (x.status === "sent" || x.status === "done" || x.status === "failed")) out.push({ key: `${x.id}:host`, from: "gate", to: `host:${h}` });
+      if (h && x.status === "done") out.push({ key: `${x.id}:back`, from: `host:${h}`, to: "core" });
+    }
+    return out;
+  }, [pulse, devices]);
 
   const summaryNow = async () => {
     setMsg(L.chief.preparing);
@@ -162,22 +219,66 @@ export function ChiefPage() {
     setNote({ text: "", deviceId: "" });
     setNotes((await api<{ notes: Note[] }>("/v1/chief/notes")).notes);
   };
+  const working = (pulse?.work.queued ?? 0) + (pulse?.work.sent ?? 0);
 
   return (
-    <>
-      <PageHead title={L.chief.title} icon="chief">
-        <ChiefStatusBadge status={status} />
-        {status && <Budget spent={status.spentUsd} budget={status.budgetUsd} />}
-      </PageHead>
+    <div className="chief-page">
+      <h1 className="sr-only" tabIndex={-1}>{L.chief.title}</h1>
+      <section className="chief-scene force-dark" aria-label={L.chamber.scene(chief.name)}>
+        <Chamber state={chief.state} label={L.chamber.scene(chief.name)} nodes={nodes} flows={flows} onNode={(n) => { if (n.href) location.hash = n.href; }}>
+          <div className="hud hud-tl">
+            <span className="eyebrow reveal" style={{ ["--d" as string]: "900ms" }}>{L.chamber.eyebrow}</span>
+            <p className="display hud-state reveal" style={{ ["--d" as string]: "1050ms" }} aria-live="polite">{chief.name}</p>
+            <p className="hud-desc reveal" style={{ ["--d" as string]: "1200ms" }}>{chief.desc}</p>
+          </div>
+          <div className="hud hud-tr reveal" style={{ ["--d" as string]: "1300ms" }}>
+            <ChiefStatusBadge status={status} />
+            {status && <Budget spent={status.spentUsd} budget={status.budgetUsd} />}
+            {working > 0 && <span className="small muted">{L.chamber.inProgress(working)}</span>}
+          </div>
+          <div className="hud hud-bl reveal" style={{ ["--d" as string]: "1500ms" }}>
+            <span className="eyebrow">{chief.state === "thinking" ? L.chamber.task : L.chamber.lastAdvice}</span>
+            {trace ? (
+              <a className="hud-task" href="#/flow?tab=traces">
+                <span className="hud-task-src">{trace.source.title}</span>
+                {trace.middle && <span className="hud-task-text">{stripRefs(trace.middle.detail).slice(0, 180)}</span>}
+                <span className="small muted">{ago(trace.at)}</span>
+              </a>
+            ) : <p className="muted small">{L.chamber.noTask}</p>}
+          </div>
+          <div className="hud hud-br reveal" style={{ ["--d" as string]: "1650ms" }}>
+            <span className="eyebrow">{L.chamber.events}</span>
+            {events.length === 0 ? <p className="muted small">{L.chamber.noEvents}</p> : (
+              <ol className="hud-events">
+                {events.map((e) => <li key={e.id}><span className="mono">{fmtTime(lang, e.ts)}</span> <span>{L.eventNames[e.type] ?? e.type}</span></li>)}
+              </ol>
+            )}
+          </div>
+        </Chamber>
+      </section>
+
+      <nav className="agents-strip" aria-label={L.chamber.agents}>
+        <span className="eyebrow">{L.chamber.agents}</span>
+        <ul>
+          {nodes.map((n) => (
+            <li key={n.id}><a href={n.href} className={`agent-chip tone-${n.tone}`}><span className="dot" aria-hidden="true" /><strong>{n.label}</strong><span className="muted">{n.detail}</span></a></li>
+          ))}
+        </ul>
+        <span className="small muted hint">{L.chamber.chamberHint}</span>
+      </nav>
+
       {msg && <p className="small">{msg}</p>}
       <div className="chief-grid">
-        <section className="card chat-card"><ChiefChat /></section>
+        <section className="panel chat-card" aria-label={L.chamber.talk}>
+          <span className="eyebrow">{L.chamber.talk}</span>
+          <ChiefChat />
+        </section>
         <div className="side-col">
           <Card title={L.chief.summary}>
             {status?.summary ? (
               <>
                 <p className="muted small">{status.summary.period === "week" ? L.chief.weekly : L.chief.summary} · {ago(status.summary.ts)}{status.summary.ai ? "" : ` · ${L.chief.onlyNumbers}`}</p>
-                <pre className="summary">{status.summary.text}</pre>
+                <pre className="summary">{stripRefs(status.summary.text)}</pre>
               </>
             ) : <p className="muted small">{L.chief.noSummary}</p>}
             <button onClick={summaryNow}>{L.chief.summaryNow}</button>
@@ -195,7 +296,6 @@ export function ChiefPage() {
           </Card>
         </div>
       </div>
-    </>
+    </div>
   );
 }
-

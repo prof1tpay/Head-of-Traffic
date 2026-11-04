@@ -19,7 +19,7 @@ export const contrast = (a: string, b: string) => {
   return (x! + 0.05) / (y! + 0.05);
 };
 
-const themes = { dark: block(':root, :root[data-theme="dark"]'), light: block(':root[data-theme="light"]') };
+const themes = { dark: block(':root, :root[data-theme="dark"], .force-dark'), light: block(':root[data-theme="light"]') };
 const TEXT = ["text", "muted", "link", "ok", "warn", "error", "info"];
 const BACKS = ["bg", "surface", "surface-2", "surface-hover"];
 

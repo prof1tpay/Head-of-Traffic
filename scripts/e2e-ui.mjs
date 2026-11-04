@@ -98,17 +98,17 @@ log("UI: «Настройки → Бэкапы → Копия сейчас» —
 
 // Сфера: обзор → клик по сфере → чат → «думает» во время запроса → предложение
 await page.goto(`${B}#/overview`);
-await page.locator(".sphere-dock .sphere").waitFor();
-const idle = await page.locator(".sphere-dock .sphere").getAttribute("aria-label");
+await page.locator(".sphere-dock").waitFor();
+const idle = await page.locator(".sphere-dock").getAttribute("aria-label");
 log("UI: сфера до вопроса:", idle);
 await shot("overview-dark");
-await page.locator(".sphere-dock .sphere").click();
+await page.locator(".sphere-dock").click();
 await page.getByRole("dialog", { name: "Чат с Шефом" }).waitFor();
 await page.getByLabel("Вопрос Шефу").fill("Шеф, перезапусти приложение на Эмулятор 1");
 await page.getByRole("button", { name: "Отправить" }).click();
-const thinking = await page.locator(".drawer .sphere.sphere-thinking").waitFor({ timeout: 4000 }).then(() => true).catch(() => false);
+const thinking = await page.locator(".drawer .core[data-state=thinking]").waitFor({ timeout: 4000 }).then(() => true).catch(() => false);
 if (!thinking) fail("сфера не перешла в «думает» во время запроса к модели");
-else log("UI: во время запроса сфера — «думает» (по /v1/pulse, router.inFlight)");
+else log("UI: во время запроса ядро Шефа — «думает» (по /v1/pulse, router.inFlight)");
 await shot("drawer-thinking");
 await page.locator(".drawer .bubble.assistant .proposals").waitFor({ timeout: 15000 });
 log("UI: ответ с предложением:", (await page.locator(".drawer .proposals li").first().innerText()).replace(/\n/g, " "));
@@ -143,7 +143,7 @@ await page.getByRole("tab", { name: "Трассы" }).click();
 await page.locator(".trace-node").first().waitFor({ timeout: 10000 });
 const kinds = await page.locator(".trace .tn-kind").allInnerTexts();
 log("UI: узлы трасс:", [...new Set(kinds.map((k) => k.replace(/\d.*$/, "").trim()))].join(", "));
-if (!kinds.some((k) => k.startsWith("Инцидент"))) fail("нет трассы «Инцидент → Шеф»");
+if (!kinds.some((k) => k.toLowerCase().startsWith("инцидент"))) fail("нет трассы «Инцидент → Шеф»");
 await page.locator(".trace-node", { hasText: "Шеф" }).first().click();
 await page.locator(".trace-detail .detail-title").waitFor();
 await shot("flow-traces-dark");
